@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.6.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.6.0/PoE2CraftAdvisor-Windows-x64-v1.6.0.zip",
-  "sha256": "",
+  "sha256": "421bc08845f11c9dea9724c42ce6cb34b9c287728bae39b3249ce3d55e119681",
   "notes": "v1.6：按 Mobalytics 做裝教學審計修正——蛻變石唔可以重洗魔法裝、Unique 攔截、魔法滿2詞唔建議增幅、Greater/Perfect 門檻寫啱（蛻變/增幅44/70、富豪/崇高/混沌35/50）、Essence 單詞上限、神聖唔升Tier、預期成本標明下限。連 v1.5 Omen 修正。",
   "date": "2026-12-29"
 }
