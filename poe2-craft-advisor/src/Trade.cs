@@ -18,7 +18,7 @@ internal static class TradeChecker
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     static TradeChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.6 (personal price check)");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.7 (personal price check)");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 
@@ -111,8 +111,11 @@ internal static class TradeChecker
 // instant buyout (official trade2 securable search returns 0 for orbs, verified
 // 2026-12-29; exchange endpoint requires auth). poe.ninja exchange overview is
 // built from GGG's public Currency Exchange data, so material prices come from
-// there (3 GETs: Currency/Ritual/Essences), labelled with source + time in UI.
+// there (4 GETs: Currency/Ritual/Essences/Abyss), labelled with source + time in UI.
 // Finished items still use official trade2 instant buyout (securable) above.
+// v1.7: poe.ninja primaryValue is a single reference price built from GGG's
+// Currency Exchange history (poe.ninja/docs/api, checked 2026-12-29); the feed
+// has no buy/sell spread, so it is NOT an instant-buy price. UI labels it so.
 internal sealed class MaterialPriceResult
 {
     public Dictionary<string, double> ChaosByMaterial = new(); // material id -> chaos each
@@ -137,8 +140,19 @@ internal static class MaterialPrices
         ("omen-sinistral", "Ritual", "omen-of-sinistral-exaltation"),
         ("omen-dextral", "Ritual", "omen-of-dextral-exaltation"),
         ("omen-whittling", "Ritual", "omen-of-whittling"),
+        // Essence representative only: Greater Essence of the Body (labelled in UI).
         ("essence", "Essences", "greater-essence-of-the-body"),
+        // Desecrated bones, Preserved tier (Abyss category, verified live 2026-12-29).
+        ("bone-rib", "Abyss", "preserved-rib"),
+        ("bone-jawbone", "Abyss", "preserved-jawbone"),
+        ("bone-collarbone", "Abyss", "preserved-collarbone"),
     };
+
+    /// <summary>Shown next to auto-fetched prices: source + what the number is/isn't.</summary>
+    public const string PriceSourceNote =
+        "來源：poe.ninja Currency Exchange 彙總參考價（單一參考價，唔係即時買入價；" +
+        "數據冇買賣差價 spread，即時買入通常貴啲，Currency Exchange Gold fee 亦未計；" +
+        "poe.ninja PoE2 數據約每小時更新）。格仔可手動覆寫。";
 
     /// <summary>Pure aggregation: poe.ninja primaryValue is in divine; convert with chaos-per-divine rate.</summary>
     public static Dictionary<string, double> ToChaosMap(
@@ -157,12 +171,12 @@ internal static class MaterialPrices
     {
         var result = new MaterialPriceResult { FetchedAt = DateTimeOffset.Now };
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.6 (personal price check)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.7 (personal price check)");
         var allLines = new List<(string, double)>();
         double chaosPerDivine = 0;
         try
         {
-            foreach (string category in new[] { "Currency", "Ritual", "Essences" })
+            foreach (string category in new[] { "Currency", "Ritual", "Essences", "Abyss" })
             {
                 string url = "https://poe.ninja/poe2/api/economy/exchange/current/overview" +
                     $"?league={Uri.EscapeDataString(league)}&type={category}";

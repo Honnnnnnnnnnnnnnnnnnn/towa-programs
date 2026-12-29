@@ -164,10 +164,15 @@ internal sealed class CraftState
     public bool Corrupted;
 }
 
-internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 0 = unknown
+internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 0 = unknown (未計, never substituted)
 {
     public double Transmutation, Augmentation, Regal, Exalted, Chaos, Annulment, Divine;
-    public double OmenSinistral, OmenDextral, OmenWhittling, Essence;
+    public double OmenSinistral, OmenDextral, OmenWhittling;
+    // Essence: Greater Essence of the Body price as the labelled representative only;
+    // other kinds/tiers differ and must be checked separately (v1.7 cost honesty).
+    public double Essence;
+    // Desecrated bones, Preserved tier (Ancient/Altered tiers cost more, not modelled).
+    public double BoneRib, BoneJawbone, BoneCollarbone;
     public double DivineInChaos, ExaltedInChaos; // for converting listing prices
 }
 
@@ -190,7 +195,17 @@ internal sealed class PlanResult
 
 internal static class Planner
 {
+    // v1.7: every expected-cost / percentile figure is a lower bound. The model
+    // retries each target in-place, so full-slot rescue (annul/chaos/restart),
+    // Currency Exchange Gold fees, optional steps and buy/sell spread are NOT in.
+    public const string CostDisclaimer =
+        "下限估計：未計滿位救援（無效石 Annulment／混沌石 Chaos／重做底材）、" +
+        "Currency Exchange 嘅 Gold fee、可選步驟（褻瀆 Bone／神聖石 Divine）同材料買賣差價（spread）；實際通常更高。";
+
     private static string rarity0(CraftState s) => s.Rarity.Trim();
+
+    private static string PriceOrUncounted(double chaos, string label) =>
+        chaos > 0 ? $"{label}約 {chaos:0.###} chaos" : $"{label}未計（查唔到價／未填）";
 
     public static PlanResult Build(CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p)
     {
@@ -228,8 +243,13 @@ internal static class Planner
                     "出錯詞：PoE2 冇得重洗魔法裝，換底材重做，唔好用無效石救魔法裝（無效石貴過底材）。", "augmentation"));
                 r.TotalExpectedChaos += p.Augmentation;
             }
+            // v1.7: total counts the Regal path only. The Essence alternative is
+            // priced from the Essence price itself, never dressed up as Regal.
+            string essenceCost = p.Essence > 0
+                ? $"成本分開計：總預期成本計嘅係 Regal 路（{PriceOrUncounted(p.Regal, "富豪石")}）；改用 Essence 保底，呢步成本係 Essence 價約 {p.Essence:0.###} chaos（以 Greater Essence of the Body 價代表，唔同種類／階級價唔同，用之前查返對應嗰種），同 Regal 嘅差額要自己喺總數加減。"
+                : $"成本分開計：總預期成本計嘅係 Regal 路（{PriceOrUncounted(p.Regal, "富豪石")}）；Essence 價未計（查唔到／未填），改用 Essence 保底要另加對應 Essence 嘅價，唔好當 Regal 價。";
             r.Steps.Add(new("下一步：富豪石 Regal Orb（或 Essence 保底）",
-                "魔法 → 稀有，隨機加 1 條詞綴（Greater/Perfect 富豪石最低詞綴等級 35/50）。Lesser/普通/Greater Essence 同樣係魔法→稀有但保證出指定詞綴（視乎種類/部位），想要嘅詞有對應 Essence 就優先考慮；Perfect/Corrupted Essence 係對稀有裝隨機移除一條再加特殊保證詞，配 Omen of Sinistral/Dextral Crystallisation 可指定只移除前綴/後綴。注意一件裝同時只可以有一條 Essence 詞。",
+                "魔法 → 稀有，隨機加 1 條詞綴（Greater/Perfect 富豪石最低詞綴等級 35/50）。Lesser/普通/Greater Essence 同樣係魔法→稀有但保證出指定詞綴（視乎種類/部位），想要嘅詞有對應 Essence 就優先考慮；Perfect/Corrupted Essence 係對稀有裝隨機移除一條再加特殊保證詞，配 Omen of Sinistral/Dextral Crystallisation 可指定只移除前綴/後綴。注意一件裝同時只可以有一條 Essence 詞。" + essenceCost,
                 null, p.Regal,
                 "Regal 出垃圾詞：仲有空位就繼續 Exalt 補；冇空位就考慮無效石/混沌石，或者賣走止蝕重做。", "regal"));
             r.TotalExpectedChaos += p.Regal;
@@ -278,9 +298,14 @@ internal static class Planner
             if (isPrefix) openP--; else openS--;
         }
 
+        // v1.7: bone prices shown per item type (Preserved tier); step cost on the
+        // card is the Preserved Rib (the step icon). Optional: not in the total.
+        string boneCost = (p.BoneRib > 0 || p.BoneJawbone > 0 || p.BoneCollarbone > 0)
+            ? $"Bone 成本（Preserved 階，Ancient/Altered 階貴好多未計）：{PriceOrUncounted(p.BoneRib, "肋骨 Rib（防具）")}、{PriceOrUncounted(p.BoneJawbone, "顎骨 Jawbone（武器）")}、{PriceOrUncounted(p.BoneCollarbone, "鎖骨 Collarbone（飾物）")}；步驟卡顯示嘅係肋骨價。可選步驟，未計入總預期成本，揀啱類型嗰種再自己加。"
+            : "Bone 成本未計（查唔到 Bone 價／未填）：做褻瀆要另加對應 Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）嘅價，唔係免費。可選步驟，未計入總預期成本。";
         r.Steps.Add(new("進階選項：褻瀆 Desecrated / 破裂 Fracturing（可選）",
-            "Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）可加一條褻瀆詞，喺 Well of Souls 三揀一 reveal；一件裝只可有一條褻瀆詞，滿詞時會先隨機移除一條。Fracturing Orb 可鎖定一條詞（1.0 規則：稀有裝至少 4 條可破裂詞，褻瀆詞唔計），鎖啱核心詞之後再洗其他詞就安全好多，但鎖錯就冇得救，貴嘢先考慮。",
-            null, 0,
+            "Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）可加一條褻瀆詞，喺 Well of Souls 三揀一 reveal；一件裝只可有一條褻瀆詞，滿詞時會先隨機移除一條。Fracturing Orb 可鎖定一條詞（1.0 規則：稀有裝至少 4 條可破裂詞，褻瀆詞唔計），鎖啱核心詞之後再洗其他詞就安全好多，但鎖錯就冇得救，貴嘢先考慮。" + boneCost,
+            null, p.BoneRib,
             "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。", "desecrated", true));
         r.Steps.Add(new("收尾：神聖石 Divine Orb（可選）",
             "只重 roll 現有詞綴數值，唔加唔減詞，亦唔會升 Tier——數值上限就係嗰條詞 Tier 嘅範圍，低 Tier 詞 Divine 幾多次都變唔到高 Tier。詞啱 Tier 啱、只係數值差先用。",
@@ -293,6 +318,10 @@ internal static class Planner
 
     // Monte Carlo: attempts to hit all targets sequentially, cost percentiles.
     // 空位逐步模擬：每完成一個目標填一格；Omen 只喺當時另一邊仲有空位先計成本。
+    // v1.7 honesty: retries are modelled in-place with no full-slot rescue branch
+    // (annul/chaos/restart) and no Gold fee, so median/mean/p90 are LOWER BOUNDS;
+    // UI must label them with CostDisclaimer. A rescue branch needs annul-removal
+    // assumptions we cannot verify, so we label instead of inventing parameters.
     public static (double median, double p90, double mean) SimulateCost(
         CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p, int trials = 20000, int seed = 42)
     {
@@ -335,7 +364,7 @@ internal static class Planner
         if (cheapestFinishedChaos is null) return "未查到成品價，暫時冇得對比。";
         if (expectedChaos <= 0) return "貨幣價格未填，填咗先計到預期成本。";
         return expectedChaos > cheapestFinishedChaos.Value
-            ? $"⚠ 唔好做，直接買！預期做裝成本約 {expectedChaos:0.#} chaos，貴過市場成品最低 {cheapestFinishedChaos.Value:0.#} chaos。"
-            : $"可以做：預期成本約 {expectedChaos:0.#} chaos，平過成品最低 {cheapestFinishedChaos.Value:0.#} chaos（但記住係期望值，運氣差可以貴好多）。";
+            ? $"⚠ 唔好做，直接買！預期做裝成本約 {expectedChaos:0.#} chaos（下限估計，未計滿位救援同 Gold fee，實際通常更高），貴過市場成品最低 {cheapestFinishedChaos.Value:0.#} chaos。"
+            : $"可以做：預期成本約 {expectedChaos:0.#} chaos（下限估計，未計滿位救援同 Gold fee，實際通常更高），平過成品最低 {cheapestFinishedChaos.Value:0.#} chaos（但記住係期望值，運氣差可以貴好多）。";
     }
 }

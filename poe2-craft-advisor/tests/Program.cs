@@ -269,6 +269,52 @@ Check("essence single-mod limit noted", magicOne.Steps.Any(s3 => s3.Detail.Conta
 Check("divine tier cap noted", magicOne.Steps.Any(s3 => s3.Detail.Contains("唔會升 Tier")));
 Check("exalt cost lower-bound noted", magicOne.Steps.Any(s3 => s3.Detail.Contains("預期成本係下限")));
 
+// --- v1.7: cost honesty (Essence/Bone pricing, lower-bound labels, price source) ---
+// Essence alternative priced from Essence price, total still counts Regal path
+var pEss = new CurrencyPrices { Augmentation = 1, Regal = 3, Essence = 7, Exalted = 10 };
+var essPlan = Planner.Build(new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 1 },
+    new List<(CraftTarget, double)> { (pfx, 100) }, pEss);
+var regalStep = essPlan.Steps.First(s3 => s3.MaterialId == "regal");
+Check("essence cost from essence price", regalStep.Detail.Contains("Essence 價約 7"));
+Check("essence representative labelled", regalStep.Detail.Contains("Greater Essence of the Body"));
+Check("total counts regal not essence", Math.Abs(essPlan.TotalExpectedChaos - (1 + 3 + 10)) < 0.01);
+// Essence price unknown -> 未計, never Regal price in disguise
+var pNoEss = new CurrencyPrices { Augmentation = 1, Regal = 3, Essence = 0, Exalted = 10 };
+var noEssPlan = Planner.Build(new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 1 },
+    new List<(CraftTarget, double)> { (pfx, 100) }, pNoEss);
+Check("essence unknown marked uncounted", noEssPlan.Steps.First(s3 => s3.MaterialId == "regal").Detail.Contains("Essence 價未計"));
+Check("essence unknown not regal price", noEssPlan.Steps.First(s3 => s3.MaterialId == "regal").Detail.Contains("唔好當 Regal 價"));
+// Bone prices in desecrated step (Preserved, per type), optional -> excluded from total
+var pBone = new CurrencyPrices { Exalted = 10, BoneRib = 2, BoneJawbone = 4, BoneCollarbone = 6 };
+var bonePlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 0, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 100) }, pBone);
+var boneStep = bonePlan.Steps.First(s3 => s3.MaterialId == "desecrated");
+Check("bone step cost is rib price", Math.Abs(boneStep.ExpectedCostChaos - 2) < 0.01);
+Check("bone prices per type listed", boneStep.Detail.Contains("肋骨 Rib（防具）約 2") && boneStep.Detail.Contains("顎骨 Jawbone（武器）約 4") && boneStep.Detail.Contains("鎖骨 Collarbone（飾物）約 6"));
+Check("bone optional excluded from total", Math.Abs(bonePlan.TotalExpectedChaos - 10) < 0.01 && boneStep.Detail.Contains("未計入總預期成本"));
+// Bone price unknown -> 未計, step cost 0 (not silently free)
+var noBonePlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 0, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 100) }, new CurrencyPrices { Exalted = 10 });
+var noBoneStep = noBonePlan.Steps.First(s3 => s3.MaterialId == "desecrated");
+Check("bone unknown marked uncounted", noBoneStep.Detail.Contains("Bone 成本未計") && noBoneStep.ExpectedCostChaos == 0);
+// Lower-bound disclaimer covers rescue + Gold fee + spread; verdict carries it
+Check("disclaimer lower bound", Planner.CostDisclaimer.Contains("下限估計"));
+Check("disclaimer rescue uncounted", Planner.CostDisclaimer.Contains("滿位救援") && Planner.CostDisclaimer.Contains("重做底材"));
+Check("disclaimer gold fee uncounted", Planner.CostDisclaimer.Contains("Gold fee"));
+Check("disclaimer spread uncounted", Planner.CostDisclaimer.Contains("spread"));
+Check("verdict warn lower bound", Planner.CompareVerdict(300, 200).Contains("下限估計") && Planner.CompareVerdict(300, 200).Contains("Gold fee"));
+Check("verdict ok lower bound", Planner.CompareVerdict(100, 200).Contains("下限估計"));
+// Material price map: bones from Abyss preserved-*, essence still greater body
+var boneMap = MaterialPrices.ToChaosMap(new[] { ("preserved-rib", 0.1), ("preserved-jawbone", 0.2), ("preserved-collarbone", 0.3), ("greater-essence-of-the-body", 0.05) }, 20);
+Check("bone rib chaos map", Math.Abs(boneMap["bone-rib"] - 2) < 0.0001);
+Check("bone jawbone chaos map", Math.Abs(boneMap["bone-jawbone"] - 4) < 0.0001);
+Check("bone collarbone chaos map", Math.Abs(boneMap["bone-collarbone"] - 6) < 0.0001);
+Check("essence chaos map", Math.Abs(boneMap["essence"] - 1) < 0.0001);
+Check("bone map abyss category", MaterialPrices.Map.Where(m => m.Id.StartsWith("bone-")).All(m => m.Category == "Abyss"));
+// Price source note: poe.ninja single reference price, not instant buy, spread/Gold excluded
+Check("price source poe.ninja", MaterialPrices.PriceSourceNote.Contains("poe.ninja"));
+Check("price source not instant buy", MaterialPrices.PriceSourceNote.Contains("唔係即時買入價"));
+Check("price source spread gold noted", MaterialPrices.PriceSourceNote.Contains("spread") && MaterialPrices.PriceSourceNote.Contains("Gold fee"));
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

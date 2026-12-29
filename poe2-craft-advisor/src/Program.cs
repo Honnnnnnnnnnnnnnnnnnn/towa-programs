@@ -103,7 +103,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.6";
+        Text = "PoE2 做裝顧問 v1.7";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -159,7 +159,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.6｜遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
+            Text = "v1.7｜成本下限標示 · 遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -315,13 +315,15 @@ internal sealed class MainForm : Form
         stack.Controls.Add(card3);
 
         // ④ 貨幣價格
-        var (card4, body4) = Card("④ 材料價格（自動查，chaos 等值）", "撳「自動查材料價」即刻查貨幣/Omen/Essence 價填入，唔使自己輸入；查完想改就直接改格仔（手動覆寫）。");
+        var (card4, body4) = Card("④ 材料價格（自動查，chaos 等值）", "撳「自動查材料價」即刻查貨幣/Omen/Essence/Bone 價填入，唔使自己輸入；查完想改就直接改格仔（手動覆寫）。" + MaterialPrices.PriceSourceNote);
         var prow = Row();
         PriceBox("exalted", "崇高石", prow, "exalted"); PriceBox("omenSin", "Sinistral Omen", prow, "omen-sinistral");
         PriceBox("omenDex", "Dextral Omen", prow, "omen-dextral"); PriceBox("annul", "無效石", prow, "annulment");
         PriceBox("whittling", "Whittling Omen", prow, "omen-whittling"); PriceBox("regal", "富豪石", prow, "regal");
         PriceBox("trans", "蛻變石", prow, "transmutation"); PriceBox("aug", "增幅石", prow, "augmentation");
-        PriceBox("divine", "神聖石", prow, "divine"); PriceBox("essence", "Essence", prow, "essence");
+        PriceBox("divine", "神聖石", prow, "divine"); PriceBox("essence", "Essence(Greater Body 代表)", prow, "essence");
+        PriceBox("boneRib", "Bone 肋骨(Preserved)", prow, "desecrated"); PriceBox("boneJawbone", "Bone 顎骨(Preserved)", prow, "bone-jawbone");
+        PriceBox("boneCollarbone", "Bone 鎖骨(Preserved)", prow, "bone-collarbone");
         PriceBox("divineInChaos", "1 Divine = ? chaos", prow);
         PriceBox("exaltedInChaos", "1 Exalted = ? chaos", prow);
         body4.Controls.Add(prow);
@@ -488,7 +490,8 @@ internal sealed class MainForm : Form
             "限制（老實講）：\n" +
             "• 機率係估計值，唔係官方權重（官方冇公開完整權重），可以自己改。\n" +
             "• 詞綴數據來自 poe2db.tw（2026-12-29）：手套/頭/身/鞋/腰帶/戒指/項鍊/雙手劍/珠寶，按類型+ilvl 篩選。\n" +
-            "• 材料價自動查（poe.ninja Currency Exchange 數據）；成品用官方交易 instant buyout。查唔到會講明，可手動填。\n" +
+            "• 材料價自動查：" + MaterialPrices.PriceSourceNote + "成品用官方交易 instant buyout。查唔到會講明未計，可手動填。\n" +
+            "• 預期成本／模擬 p90 係" + Planner.CostDisclaimer + "\n" +
             "• 成品搜尋用底材名 + 已知詞綴 ID 篩選，部分詞綴未有 ID 會漏篩，結果僅供參考。\n" +
             "• 材料圖示係 PoE2 遊戲圖示（版權屬 GGG，經 poe2db.tw 取得），非官方工具。";
     }
@@ -592,6 +595,7 @@ internal sealed class MainForm : Form
             Exalted = Get("exalted"), Annulment = Get("annul"), Divine = Get("divine"),
             OmenSinistral = Get("omenSin"), OmenDextral = Get("omenDex"),
             OmenWhittling = Get("whittling"), Essence = Get("essence"),
+            BoneRib = Get("boneRib"), BoneJawbone = Get("boneJawbone"), BoneCollarbone = Get("boneCollarbone"),
             DivineInChaos = Get("divineInChaos"), ExaltedInChaos = Get("exaltedInChaos"),
         };
     }
@@ -619,10 +623,14 @@ internal sealed class MainForm : Form
         {
             sb.AppendLine($"{n++}. {step.Title}");
             sb.AppendLine("   " + step.Detail);
-            if (step.ExpectedCostChaos > 0) sb.AppendLine($"   預期成本：約 {step.ExpectedCostChaos:0.#} chaos 等值");
+            if (step.ExpectedCostChaos > 0)
+                sb.AppendLine(step.Optional
+                    ? $"   可選步驟成本：約 {step.ExpectedCostChaos:0.#} chaos 等值（未計入總預期成本）"
+                    : $"   預期成本：約 {step.ExpectedCostChaos:0.#} chaos 等值");
             sb.AppendLine("   出唔到點救：" + step.FailBranch + "\n");
         }
         sb.AppendLine($"總預期成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（期望值，運氣差可以貴好多）");
+        sb.AppendLine(Planner.CostDisclaimer);
         sb.AppendLine("撳「查成品價並對比」對比市場成品，貴過成品就唔好做。");
         _output.Text = sb.ToString();
         RenderPlanFlow(plan);
@@ -640,11 +648,12 @@ internal sealed class MainForm : Form
         }
         var (median, p90, mean) = Planner.SimulateCost(State(), targets, Prices());
         _output.Text =
-            "=== 成本模擬（20,000 次，按你填嘅估計機率同貨幣價）===\n\n" +
-            $"中位數成本：約 {median:0.#} chaos\n" +
-            $"平均成本：約 {mean:0.#} chaos\n" +
-            $"90% 情況唔超過：約 {p90:0.#} chaos（即係 10% 機會貴過呢個數）\n\n" +
-            "提醒：機率係估計值，模擬結果只供參考；貨幣價未填會顯示 0。";
+            "=== 成本模擬（20,000 次，按你填嘅估計機率同貨幣價；下限估計）===\n\n" +
+            $"中位數成本：約 {median:0.#} chaos（下限）\n" +
+            $"平均成本：約 {mean:0.#} chaos（下限）\n" +
+            $"90% 情況唔超過：約 {p90:0.#} chaos（下限 p90；即係模型入面 10% 機會貴過呢個數，實際因救援成本只會更高）\n\n" +
+            Planner.CostDisclaimer + "\n" +
+            "提醒：模擬假設失敗可以原地重試，冇模擬滿位救援分支，所以 p90 偏低；機率係估計值，結果只供參考；貨幣價未填會顯示 0。";
         SetStatus("成本模擬完成。");
     }
 
@@ -683,7 +692,8 @@ internal sealed class MainForm : Form
                 if (l.Whisper.Length > 0) sb.AppendLine("  Whisper：" + l.Whisper);
             }
             sb.AppendLine($"\n共 {result.Total} 件符合上架（顯示頭 {result.Listings.Count} 件）。");
-            sb.AppendLine($"你嘅預期做裝成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值");
+            sb.AppendLine($"你嘅預期做裝成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（下限估計）");
+            sb.AppendLine(Planner.CostDisclaimer);
             string verdict = Planner.CompareVerdict(plan.TotalExpectedChaos, cheapestChaos);
             sb.AppendLine(verdict);
             _output.Text = sb.ToString();
@@ -717,7 +727,7 @@ internal sealed class MainForm : Form
         btn.Enabled = false;
         var old = btn.Text;
         btn.Text = "處理緊…查緊材料價";
-        SetStatus("自動查緊材料價（貨幣/Omen/Essence）…");
+        SetStatus("自動查緊材料價（貨幣/Omen/Essence/Bone）…");
         try
         {
             var r = await MaterialPrices.FetchAsync(_league.Text.Trim());
@@ -731,9 +741,10 @@ internal sealed class MainForm : Form
             Set("exalted", "exalted"); Set("annul", "annulment"); Set("divine", "divine");
             Set("omenSin", "omen-sinistral"); Set("omenDex", "omen-dextral");
             Set("whittling", "omen-whittling"); Set("essence", "essence");
+            Set("boneRib", "bone-rib"); Set("boneJawbone", "bone-jawbone"); Set("boneCollarbone", "bone-collarbone");
             if (_prices.TryGetValue("divineInChaos", out var d)) d.Text = r.DivineInChaos.ToString("0.##");
             if (_prices.TryGetValue("exaltedInChaos", out var e)) e.Text = r.ExaltedInChaos.ToString("0.####");
-            _priceSource.Text = $"材料價：自動查於 {r.FetchedAt:HH:mm}（poe.ninja Currency Exchange 數據，chaos 等值；格仔可手動覆寫）";
+            _priceSource.Text = $"材料價：自動查於 {r.FetchedAt:HH:mm}，chaos 等值。{MaterialPrices.PriceSourceNote}";
             SetStatus($"材料價已自動填入（{r.ChaosByMaterial.Count} 種，{r.FetchedAt:HH:mm} 查）。");
         }
         finally { btn.Enabled = true; btn.Text = old; }
