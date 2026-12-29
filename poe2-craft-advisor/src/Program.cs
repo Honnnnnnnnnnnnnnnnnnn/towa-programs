@@ -170,7 +170,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.11.2";
+        Text = "PoE2 做裝顧問 v1.11.3";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -238,9 +238,9 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
-    /// 按 SplitContainer 實際闊度安全設定 MinSize 同 SplitterDistance（v1.11.2）。
+    /// 按 SplitContainer 實際闊度安全設定 MinSize 同 SplitterDistance（v1.11.2，v1.11.3 按 AG 覆核修 clamp 上限漏減 SplitterWidth）。
     /// 次序關鍵：先將 MinSize 降到 0，先至郁 SplitterDistance，最後先升返 MinSize——
-    /// 任何一步都唔會違反 Panel1MinSize ≤ SplitterDistance ≤ Width - Panel2MinSize。
+    /// 任何一步都唔會違反 Panel1MinSize ≤ SplitterDistance ≤ Width - SplitterWidth - Panel2MinSize。
     /// 目標值按 DPI 縮放（Lam 4K 高 DPI）；闊度唔夠時 MinSize 按比例縮，永遠唔拋例外。
     /// setDistance=false（resize）只 clamp MinSize，唔郁用戶拖好嘅分隔位置。
     /// </summary>
@@ -264,7 +264,7 @@ internal sealed class MainForm : Form
         int desired = setDistance
             ? (int)Math.Round(620 * scale)
             : split.SplitterDistance;
-        int distance = Math.Clamp(desired, p1, Math.Max(p1, width - p2));
+        int distance = Math.Clamp(desired, p1, Math.Max(p1, avail - p2));
         // 先降 MinSize 到 0（降細永遠安全），再設距離，最後升返 MinSize
         if (split.Panel1MinSize != 0) split.Panel1MinSize = 0;
         if (split.Panel2MinSize != 0) split.Panel2MinSize = 0;
@@ -283,7 +283,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.11.2｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
+            Text = "v1.11.3｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };

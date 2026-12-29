@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.11.2</Version>
+    <Version>1.11.3</Version>
     <AssemblyName>PoE2CraftAdvisor</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
