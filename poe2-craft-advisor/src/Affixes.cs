@@ -183,7 +183,9 @@ internal static class AffixDb
     internal static bool AliasMatches(string text, string family) => family switch
     {
         "LocalPhysicalDamagePercent" =>
-            Has(text, "物理傷害提高", "increased Physical Damage") && !Has(text, "命中", "Accuracy"),
+            (Has(text, "物理傷害提高", "increased Physical Damage", "%物理傷害", "% 物理傷害", "ipd")
+                || (Has(text, "物理傷害") && Has(text, "增加", "%", "提高")))
+            && !Has(text, "命中", "Accuracy", "附加", "Adds", "全域", "Global", "減免", "Reduction", "偷取", "Leech"),
         "LocalIncreasedPhysicalDamagePercentAndAccuracyRating" =>
             Has(text, "物理傷害", "Physical Damage") && Has(text, "命中", "Accuracy"),
         "PhysicalDamage" =>
@@ -206,17 +208,45 @@ internal static class AffixDb
         _ => false,
     };
 
+    private static readonly (string Side, string Family)[] KnownAliasFamilies =
+    {
+        ("Prefix", "LocalIncreasedPhysicalDamagePercentAndAccuracyRating"),
+        ("Prefix", "LocalPhysicalDamagePercent"),
+        ("Prefix", "PhysicalDamage"),
+        ("Prefix", "IncreasedLife"),
+        ("Prefix", "IncreasedMana"),
+        ("Prefix", "MovementSpeed"),
+        ("Suffix", "IncreaseSocketedGemLevel"),
+        ("Suffix", "IncreasedAccuracy"),
+        ("Suffix", "Strength"),
+        ("Suffix", "Dexterity"),
+        ("Suffix", "Intelligence"),
+        ("Suffix", "FireResistance"),
+        ("Suffix", "ColdResistance"),
+        ("Suffix", "LightningResistance"),
+        ("Suffix", "ChaosResistance"),
+        ("Suffix", "IncreasedAttackSpeed"),
+    };
+
+    /// <summary>v1.12.1: 手動模式無 ClassKey 時，按同邊常見 alias 反推 family。</summary>
+    public static string? MatchKnownFamily(string side, string modText) =>
+        KnownAliasFamilies.FirstOrDefault(x => x.Side == side && AliasMatches(modText, x.Family)).Family;
+
     /// <summary>Which family (in this class) a rolled mod text belongs to, if recognisable.</summary>
     public static string? MatchFamily(string classKey, string side, string modText)
     {
-        if (!Classes.TryGetValue(classKey, out var cls)) return null;
-        var sideFams = cls.Families.Where(f => f.Side == side).ToList();
-        // Exact core match first (unambiguous), alias second.
-        string core = CoreText(modText);
-        var exact = sideFams.FirstOrDefault(f =>
-            f.Tiers.Any(t => CoreText(t.TextTw) == core || CoreText(t.TextEn) == core));
-        if (exact is not null) return exact.Family;
-        return sideFams.FirstOrDefault(f => AliasMatches(modText, f.Family))?.Family;
+        if (Classes.TryGetValue(classKey, out var cls))
+        {
+            var sideFams = cls.Families.Where(f => f.Side == side).ToList();
+            // Exact core match first (unambiguous), alias second.
+            string core = CoreText(modText);
+            var exact = sideFams.FirstOrDefault(f =>
+                f.Tiers.Any(t => CoreText(t.TextTw) == core || CoreText(t.TextEn) == core));
+            if (exact is not null) return exact.Family;
+            var aliased = sideFams.FirstOrDefault(f => AliasMatches(modText, f.Family))?.Family;
+            if (aliased is not null) return aliased;
+        }
+        return MatchKnownFamily(side, modText);
     }
 
     /// <summary>Families already on a parsed item (recognisable ones only).</summary>

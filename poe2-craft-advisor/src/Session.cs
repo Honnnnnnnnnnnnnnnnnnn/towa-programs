@@ -155,12 +155,16 @@ internal sealed class CraftSession
     private static bool SameTarget(CraftTarget a, CraftTarget b) =>
         (a.Family.Length > 0 && a.Family == b.Family) || (a.Name == b.Name && a.Side == b.Side);
 
-    /// <summary>實際出嘅詞係咪某個目標：family 相同 / 關鍵詞命中 / 核心文字相同。</summary>
+    /// <summary>實際出嘅詞係咪某個目標：family 相同 / alias 命中 / 關鍵詞命中 / 核心文字相同。</summary>
     public static bool MatchesTarget(SessionMod mod, CraftTarget target)
     {
         if (mod.Side != target.Side) return false;
         if (target.Family.Length > 0 && mod.Family.Length > 0)
             return target.Family == mod.Family;
+        if (target.Family.Length > 0 && AffixDb.AliasMatches(mod.Text, target.Family))
+            return true;
+        if (mod.Family.Length > 0 && AffixDb.AliasMatches(target.Name, mod.Family))
+            return true;
         if (target.Keywords is { Length: > 0 } kw &&
             kw.Any(k => mod.Text.Contains(k, StringComparison.OrdinalIgnoreCase)))
             return true;
@@ -168,6 +172,100 @@ internal sealed class CraftSession
         string coreTarget = AffixDb.CoreText(target.Name);
         return coreMod.Length >= 3 && coreTarget.Length >= 3 &&
                (coreMod == coreTarget || coreTarget.Contains(coreMod) || coreMod.Contains(coreTarget));
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex SingleParenRangeRe =
+        new(@"\([^()]+\)", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>v1.12.1: 判斷輸入係咪只得數值（例如 "150"、"+150%"、"20"、"12-24"），冇詞名。</summary>
+    public static bool IsBareNumericValue(string text)
+    {
+        string s = text.Trim();
+        if (s.Length == 0) return false;
+        bool hasDigit = false;
+        foreach (char ch in s)
+        {
+            if (char.IsDigit(ch)) { hasDigit = true; continue; }
+            if (ch is '+' or '-' or '—' or '–' or '~' or '%' or '.' or ' ' or '至' or '到') continue;
+            return false;
+        }
+        return hasDigit;
+    }
+
+    /// <summary>
+    /// v1.12.1: 結合詞名同實測數值，確保「已有詞綴」顯示詞名＋數值，唔會只剩 "[前綴] 150"。
+    /// 若詞名得一個範圍佔位（例「增加(170—179)%物理傷害」），直接代換做「增加150%物理傷害」；否則拼「詞名（數值）」。
+    /// </summary>
+    public static string FormatAffixWithValue(string affixName, string valueText)
+    {
+        string name = affixName.Trim();
+        string val = valueText.Trim();
+        if (name.Length == 0) return val;
+        if (val.Length == 0) return name;
+        var matches = SingleParenRangeRe.Matches(name);
+        if (matches.Count == 1 && !val.Contains(' '))
+        {
+            var m = matches[0];
+            string cleanVal = val.TrimStart('+');
+            bool nameHasPctAfter = m.Index + m.Length < name.Length && name[m.Index + m.Length] == '%';
+            if (nameHasPctAfter && cleanVal.EndsWith('%')) cleanVal = cleanVal.TrimEnd('%');
+            return name[..m.Index] + cleanVal + name[(m.Index + m.Length)..];
+        }
+        return $"{name}（{val}）";
+    }
+
+    /// <summary>
+    /// v1.12.1: 統一解析實作進度三種入詞方式（(a) 繁中打字、(b) 下拉揀詞、(c) 只打數值）：
+    /// - 下拉＋空值 → 用下拉詞名與 family；
+    /// - 下拉＋純數值（例 "150"）→ 詞名＋數值合併，保留下拉 family；
+    /// - 冇揀下拉＋純數值 → 若同邊有未達成目標，承接當前未達成目標嘅詞名＋family（唔再跌成 "[前綴] 150"）；
+    /// - 打字入詞（帶詞名）→ 保留原文並用 AffixDb.MatchFamily 反推 family。
+    /// </summary>
+    public static (string Side, string Text, string Family) ResolveActualInput(
+        CraftSession session, string selectedSide,
+        string? optionSide, string? optionText, string? optionFamily,
+        string rawValueText)
+    {
+        string side = selectedSide == "Suffix" ? "Suffix" : "Prefix";
+        string val = rawValueText.Trim();
+        string optSide = optionSide == "Suffix" ? "Suffix" : (optionSide == "Prefix" ? "Prefix" : "");
+        string optText = (optionText ?? "").Trim();
+        string optFam = (optionFamily ?? "").Trim();
+
+        if (val.Length == 0)
+        {
+            if (optText.Length == 0) return (side, "", "");
+            string useSide = optSide.Length > 0 ? optSide : side;
+            string fam = optFam.Length > 0 ? optFam : (AffixDb.MatchFamily(session.ClassKey, useSide, optText) ?? "");
+            return (useSide, optText, fam);
+        }
+
+        if (IsBareNumericValue(val))
+        {
+            // 有揀下拉（且同邊，或者未特別改邊）→ 合併下拉詞名＋數值
+            if (optText.Length > 0 && (optSide.Length == 0 || optSide == side))
+            {
+                string useSide = optSide.Length > 0 ? optSide : side;
+                string fam = optFam.Length > 0 ? optFam : (AffixDb.MatchFamily(session.ClassKey, useSide, optText) ?? "");
+                return (useSide, FormatAffixWithValue(optText, val), fam);
+            }
+            // 冇揀下拉只打數值 → 若同邊有未達成目標，承接當前目標詞名＋family
+            var curTarget = session.RemainingTargets.FirstOrDefault(t => t.Mod.Side == side);
+            if (curTarget is not null)
+            {
+                string fam = curTarget.Mod.Family.Length > 0
+                    ? curTarget.Mod.Family
+                    : (AffixDb.MatchFamily(session.ClassKey, side, curTarget.Mod.Name) ?? "");
+                return (side, FormatAffixWithValue(curTarget.Mod.Name, val), fam);
+            }
+            return (side, $"未指定詞綴（{val}）", "");
+        }
+
+        // 打字入詞（帶詞名）：優先用輸入文字本身反推 family，避免誤套唔相關嘅下拉 family
+        string matchedFam = AffixDb.MatchFamily(session.ClassKey, side, val) ?? "";
+        if (matchedFam.Length == 0 && optFam.Length > 0 && optSide == side && AffixDb.AliasMatches(val, optFam))
+            matchedFam = optFam;
+        return (side, val, matchedFam);
     }
 
     private void MarkDoneFromPresent()
@@ -215,9 +313,14 @@ internal sealed class CraftSession
         if (openP < 0 || openS < 0)
             return $"{(side == "Prefix" ? "前綴" : "後綴")}已經滿咗，呢條詞填唔入——係咪揀錯邊？或者要先騰位（無效石）再填。";
 
+        // v1.12.1: 若呼叫端未傳 family，自動按文字反推 family，確保目標判定同詞綴池排除一致
+        string resolvedFamily = family.Trim();
+        if (resolvedFamily.Length == 0)
+            resolvedFamily = AffixDb.MatchFamily(ClassKey, side, text) ?? "";
+
         _history.Push(TakeSnapshot());
         Rarity = newRarity; OpenPrefix = openP; OpenSuffix = openS;
-        var mod = new SessionMod(side, text, tier, family);
+        var mod = new SessionMod(side, text, tier, resolvedFamily);
         PresentMods.Add(mod);
         var hit = Targets.FirstOrDefault(t => !t.Done && MatchesTarget(mod, t.Mod));
         if (hit is not null) { hit.Done = true; hit.DoneByText = text; }

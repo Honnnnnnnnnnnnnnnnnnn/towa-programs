@@ -832,5 +832,83 @@ var state80 = new CraftState
 var cmp80 = RoutePlanner.Compare(state80, new CraftTarget("火焰抗性", "Suffix", "", "", "FireResistance"), 8, slotPrices, RouteMode.CostFirst, 20);
 Check("v112 ilvl80 excludes cheap forgemark", cmp80.Routes.All(r => r.Id != "forgemark-cheap"));
 
+// ---------- v1.12.1: 實作進度 %IPD 判定 + 已有詞綴保留詞名＋數值（三種入詞方式回歸） ----------
+var ipdAffixTarget = new CraftTarget("增加(170—179)%物理傷害", "Prefix", "", "", "LocalPhysicalDamagePercent");
+var ipdLegacyTarget = CraftTarget.From(Catalog.Targets.First(t => t.Name.Contains("increased Physical Damage")));
+var aspdAffixTarget = new CraftTarget("(14—16)% 攻擊速度", "Suffix", "", "", "IncreasedAttackSpeed");
+
+// (a) 繁中打字入詞：增加150%物理傷害 / 物理傷害提高 150% / 150% 物理傷害 / %物理傷害 150
+foreach (var (label, tcInput) in new[]
+{
+    ("tc 增加150%物理傷害", "增加150%物理傷害"),
+    ("tc 物理傷害提高 150%", "物理傷害提高 150%"),
+    ("tc 150% 物理傷害", "150% 物理傷害"),
+    ("tc %物理傷害 150", "%物理傷害 150"),
+})
+{
+    var sA = new CraftSession("Rare", 2, 1, targets: new[] { (ipdAffixTarget, 12.5) }, classKey: "two_hand_swords", itemLevel: 80);
+    var (sd, txt, fm) = CraftSession.ResolveActualInput(sA, "Prefix", null, null, null, tcInput);
+    Check($"v1121 (a) {label} apply ok", sA.ApplyResult(sd, txt, null, fm) is null);
+    Check($"v1121 (a) {label} target done", sA.Targets[0].Done && sA.Log[^1].HitTarget);
+    Check($"v1121 (a) {label} display has name+value", sA.PresentMods[^1].Display.Contains("物理傷害") && sA.PresentMods[^1].Display.Contains("150"));
+}
+// (a) legacy Catalog target 亦應命中繁中「增加150%物理傷害」
+{
+    var sALeg = new CraftSession("Rare", 2, 1, targets: new[] { (ipdLegacyTarget, 6.0) });
+    var (sd, txt, fm) = CraftSession.ResolveActualInput(sALeg, "Prefix", null, null, null, "增加150%物理傷害");
+    Check("v1121 (a) legacy target matches 增加150%物理傷害", sALeg.ApplyResult(sd, txt, null, fm) is null && sALeg.Targets[0].Done);
+}
+// (a) 負向保護：複合 %物理+命中 / 扁平 附加物理傷害 唔可以誤判中純 %IPD
+{
+    var sNeg = new CraftSession("Rare", 3, 1, targets: new[] { (ipdAffixTarget, 12.5) }, classKey: "two_hand_swords", itemLevel: 80);
+    var (sd1, txt1, fm1) = CraftSession.ResolveActualInput(sNeg, "Prefix", null, null, null, "增加 75% 物理傷害 / +180 命中值");
+    sNeg.ApplyResult(sd1, txt1, null, fm1);
+    Check("v1121 (a) hybrid phys+acc does not hit plain %IPD", !sNeg.Targets[0].Done);
+    var (sd2, txt2, fm2) = CraftSession.ResolveActualInput(sNeg, "Prefix", null, null, null, "附加 30 至 50 物理傷害");
+    sNeg.ApplyResult(sd2, txt2, null, fm2);
+    Check("v1121 (a) flat phys does not hit plain %IPD", !sNeg.Targets[0].Done);
+}
+
+// (b) 下拉選單揀詞（純揀選空值 ＋ 下拉揀選再填數值 150 / 20）
+{
+    // b1: AffixDb 下拉純揀選（空值）
+    var sB1 = new CraftSession("Rare", 2, 1, targets: new[] { (ipdAffixTarget, 12.5) }, classKey: "two_hand_swords", itemLevel: 80);
+    var (sd, txt, fm) = CraftSession.ResolveActualInput(sB1, "Prefix", "Prefix", "增加(170—179)%物理傷害", "LocalPhysicalDamagePercent", "");
+    Check("v1121 (b1) dropdown empty value hits %IPD", sB1.ApplyResult(sd, txt, null, fm) is null && sB1.Targets[0].Done);
+    Check("v1121 (b1) dropdown display has name", sB1.PresentMods[^1].Display.Contains("物理傷害"));
+
+    // b2: AffixDb 下拉 + 填數值 "150" & 後綴填 "20"（Lam 實報場景）
+    var sB2 = new CraftSession("Rare", 2, 2, targets: new[] { (ipdAffixTarget, 12.5), (aspdAffixTarget, 6.0) }, classKey: "two_hand_swords", itemLevel: 80);
+    var (sdP, txtP, fmP) = CraftSession.ResolveActualInput(sB2, "Prefix", "Prefix", "增加(170—179)%物理傷害", "LocalPhysicalDamagePercent", "150");
+    Check("v1121 (b2) dropdown+150 apply & hit", sB2.ApplyResult(sdP, txtP, null, fmP) is null && sB2.Targets[0].Done);
+    Check("v1121 (b2) dropdown+150 display not bare [前綴] 150", sB2.PresentMods[^1].Display == "[前綴] 增加150%物理傷害");
+
+    var (sdS, txtS, fmS) = CraftSession.ResolveActualInput(sB2, "Suffix", "Suffix", "(14—16)% 攻擊速度", "IncreasedAttackSpeed", "20");
+    Check("v1121 (b2) suffix dropdown+20 apply & hit", sB2.ApplyResult(sdS, txtS, null, fmS) is null && sB2.Targets[1].Done);
+    Check("v1121 (b2) suffix dropdown+20 display not bare [後綴] 20", sB2.PresentMods[^1].Display == "[後綴] 20% 攻擊速度");
+
+    // b3: legacy Catalog 下拉（Family=""）+ 填數值 "150"
+    var sB3 = new CraftSession("Rare", 2, 1, targets: new[] { (ipdLegacyTarget, 6.0) });
+    var (sdL, txtL, fmL) = CraftSession.ResolveActualInput(sB3, "Prefix", "Prefix", ipdLegacyTarget.Name, "", "150");
+    Check("v1121 (b3) legacy dropdown+150 hits %IPD", sB3.ApplyResult(sdL, txtL, null, fmL) is null && sB3.Targets[0].Done);
+    Check("v1121 (b3) legacy dropdown+150 has name+value", sB3.PresentMods[^1].Display.Contains("物理傷害") && sB3.PresentMods[^1].Display.Contains("150"));
+}
+
+// (c) 只打數值（冇揀下拉直接打 "150"／"20"）
+{
+    var sC = new CraftSession("Rare", 2, 2, targets: new[] { (ipdAffixTarget, 12.5), (aspdAffixTarget, 6.0) }, classKey: "two_hand_swords", itemLevel: 80);
+    var (sdP, txtP, fmP) = CraftSession.ResolveActualInput(sC, "Prefix", null, null, null, "150");
+    Check("v1121 (c) bare 150 infers %IPD & marks done", sC.ApplyResult(sdP, txtP, null, fmP) is null && sC.Targets[0].Done);
+    Check("v1121 (c) bare 150 display has name+value", sC.PresentMods[^1].Display == "[前綴] 增加150%物理傷害");
+
+    var (sdS, txtS, fmS) = CraftSession.ResolveActualInput(sC, "Suffix", null, null, null, "20");
+    Check("v1121 (c) bare 20 infers suffix target & marks done", sC.ApplyResult(sdS, txtS, null, fmS) is null && sC.Targets[1].Done);
+    Check("v1121 (c) bare 20 display has name+value", sC.PresentMods[^1].Display == "[後綴] 20% 攻擊速度");
+
+    // 冇剩餘目標時只打數值亦唔會顯示純 "[前綴] 99"
+    var (sdNone, txtNone, fmNone) = CraftSession.ResolveActualInput(sC, "Prefix", null, null, null, "99");
+    Check("v1121 (c) bare 99 without target has label", txtNone != "99" && txtNone.Contains("99") && fmNone == "");
+}
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

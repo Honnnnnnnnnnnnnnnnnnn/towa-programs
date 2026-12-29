@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.12.0",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.12.0/PoE2CraftAdvisor-Windows-x64-v1.12.0.zip",
-  "sha256": "9759fc5dafd1c128eedeef4d53c8801d1e50b9c6fa45c41c998c370e320e394c",
-  "notes": "v1.12.0（任務 0004 P0+P1）：F4 接入 AffixDb 目標 TradeStatId 並明列實際送出／漏篩詞；F5 貼新裝清成品價快取並於查價後重繪流程圖；F1 排除 Implicit 誤計、補齊 Forgemarks／Gnawed／Ancient／Cranium／Dextral Omen 即時查價與部位分開對應；P1-E 每步快取成品價停手檢查（含查價時間戳）；P1-B ilvl>64 重鑄／骨檔次跳升警告與失去嘅高 Tier（65–82）清單。",
+  "version": "1.12.1",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.12.1/PoE2CraftAdvisor-Windows-x64-v1.12.1.zip",
+  "sha256": "",
+  "notes": "v1.12.1（任務 0005 bugfix）：修實作進度入詞兩大問題——(1) 下拉揀詞＋填數值／只填數值唔再掉走詞名變「[前綴] 150」，合併顯示詞名＋數值；(2) 修繁中 %物理傷害（%IPD，「增加(170—179)%物理傷害」等）別名與 family 自動反推，三種入詞方式（繁中打字／下拉揀詞／只打數值）目標進度全部正確判定為已達成。",
   "date": "2026-12-29"
 }
