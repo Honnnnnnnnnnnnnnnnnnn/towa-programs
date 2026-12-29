@@ -409,4 +409,74 @@ internal static class AffixDb
         return new PoolCalc(prob, bestTierProb, bestLabel, numerator, denominator, unit,
             pool.Count, excluded, weighted, detail);
     }
+
+    /// <summary>v1.12 (P1-B): 記錄如果鎖 ilvl≤64 會失去嘅高 Tier（ilvl 65–82）。</summary>
+    internal sealed record HighTierLoss(
+        string Family, string Side, string DisplayText,
+        int BestAtItemTier, int BestAtItemIlvl,
+        int? BestAt64Tier, int? BestAt64Ilvl);
+
+    /// <summary>
+    /// v1.12 (P1-B): 比較 itemIlvl 同 ilvl 64 嘅最高可達 Tier。
+    /// 若 focusFamilies 有指定，優先／只列嗰啲目標詞；否則列該類型所有受影響詞（按最高 ilvl 降序）。
+    /// </summary>
+    public static List<HighTierLoss> HighTiersLostAtIlvl64(
+        string classKey, int itemIlvl, IEnumerable<string>? focusFamilies = null)
+    {
+        var losses = new List<HighTierLoss>();
+        if (itemIlvl <= 64 || !Classes.TryGetValue(classKey, out var cls)) return losses;
+        var focus = focusFamilies?.Where(f => f.Length > 0).ToHashSet();
+        bool filterFocus = focus is { Count: > 0 };
+        foreach (var fam in cls.Families)
+        {
+            if (filterFocus && !focus!.Contains(fam.Family)) continue;
+            var atItem = fam.Tiers.Where(t => t.Ilvl <= itemIlvl).OrderBy(t => t.Tier).FirstOrDefault();
+            if (atItem is null || atItem.Ilvl <= 64) continue;
+            var at64 = fam.Tiers.Where(t => t.Ilvl <= 64).OrderBy(t => t.Tier).FirstOrDefault();
+            string text = atItem.TextTw.Length > 0 ? atItem.TextTw : atItem.TextEn;
+            losses.Add(new HighTierLoss(
+                fam.Family, fam.Side, text,
+                atItem.Tier, atItem.Ilvl,
+                at64?.Tier, at64?.Ilvl));
+        }
+        return losses.OrderByDescending(x => x.BestAtItemIlvl).ThenBy(x => x.BestAtItemTier).ToList();
+    }
+
+    /// <summary>
+    /// v1.12 (P1-B): ilvl > 64 策略警告（重鑄／骨檔次跳升 + 鎖 ilvl≤64 會失去邊啲高 Tier 65–82）。
+    /// 腰帶 Forgemark 歸 Hide、Bone 歸 Collarbone（Nene 核實，分開對應唔共用）。
+    /// </summary>
+    public static string? Ilvl64StrategyWarning(
+        string classKey, int? itemIlvl, CurrencyPrices prices, IEnumerable<string>? focusFamilies = null)
+    {
+        if (itemIlvl is not { } ilvl || ilvl <= 0) return null;
+        if (ilvl <= 64)
+            return $"✓ ilvl {ilvl} ≤ 64：可用平檔重鑄（Crimson Iron／Scarlet Hide／Vermilion Gold）同破碎骨 Gnawed（Max ilvl 64），但 ilvl 65–82 高 Tier 詞綴滾唔到。";
+
+        var (cheapName, cheapPrice, greaterName, greaterPrice, _, _) = RoutePlanner.ForgemarkTierInfo(classKey, prices);
+        string priceJump = (cheapPrice > 0 && greaterPrice > 0)
+            ? $"（{cheapName} 約 {cheapPrice:0.##}c → {greaterName} 約 {greaterPrice:0.#}c，貴 {greaterPrice / cheapPrice:0.#} 倍）"
+            : $"（平檔 {cheapName} 限 ilvl≤64，ilvl 65+ 要用 {greaterName}，成本大跳升）";
+
+        var losses = HighTiersLostAtIlvl64(classKey, ilvl, focusFamilies);
+        if (losses.Count == 0 && focusFamilies is not null && focusFamilies.Any())
+            losses = HighTiersLostAtIlvl64(classKey, ilvl, null);
+
+        string tierNote;
+        if (losses.Count > 0)
+        {
+            var top = losses.Take(6).Select(l =>
+                l.BestAt64Tier is { } t64
+                    ? $"{l.DisplayText}（T{l.BestAtItemTier} ilvl {l.BestAtItemIlvl} → 鎖64最高 T{t64}）"
+                    : $"{l.DisplayText}（T{l.BestAtItemTier} ilvl {l.BestAtItemIlvl} → 鎖64滾唔到）");
+            tierNote = $"｜若改買 ilvl≤64 底子會失去 {losses.Count} 條高 Tier（ilvl 65–82）：{string.Join("；", top)}" +
+                (losses.Count > 6 ? "…" : "") + "。";
+        }
+        else
+        {
+            tierNote = "｜呢類／已選目標喺 ilvl 65–82 未見額外高 Tier 損失（留意其他詞綴或底材需求）。";
+        }
+
+        return $"⚠ ilvl {ilvl} > 64：平檔重鑄同破碎骨 Gnawed（Max ilvl 64）用唔到，重鑄被迫升 Greater/Perfect 檔{priceJump}；褻瀆需用 Preserved（無上限）或 Ancient（最低詞級40）{tierNote}";
+    }
 }

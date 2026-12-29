@@ -1,7 +1,17 @@
-# PoE2 做裝顧問 v1.11 使用說明
+# PoE2 做裝顧問 v1.12 使用說明
 
 跟 PSYPOE 條片嘅概念（做裝模擬、詞綴概率、成本與市集比價）做嘅原創程式。
 註：PSYPOE 本身公開資料未能核實（官網/repo/授權都搵唔到），所以呢個係按功能概念原創實現，冇抄任何代碼。
+
+## v1.12 更新（2026-12-29，任務 0004 P0+P1：成品比價底座修復 + 每步停手檢查 + ilvl≤64 策略警告）
+- **F4 官方 TradeStatId 接入＋漏篩標示**：`RefreshTargets` 由 `AffixDb` 載入嘅目標詞改為接入已核實官方 `TradeStatId`（生命／火冰電抗／攻速／+近戰技能），唔再寫死空字串；查成品價時明列「實際送出篩選詞」同「⚠ 部分未篩選詞」（唔估／唔寫假 ID）。
+- **F5 成品價快取生命週期修復**：貼新裝備（`ParseItem`）自動清空舊 `_cheapestFinished` 同查價時間戳；查完成品價後即時重繪右邊路線卡同每步停手檢查，唔再殘留上一件裝嘅成品價。
+- **F1 排除 Implicit 誤計＋補齊材料即時查價**：
+  - `Catalog.ItemHas` 只計 `Prefix`/`Suffix`/`Explicit`/`Desecrated`，唔再將底材自帶 `Implicit`（例黃玉戒電抗）、`Rune`、`Enchant` 誤當 explicit 詞塞入成品搜尋。
+  - `MaterialPrices` 新增即時拉取 poe.ninja `Forgemarks` 分類（平檔 Max ilvl 64：Crimson Iron／Scarlet Hide／Vermilion Gold；Greater 35+：Sanguine Iron／Incurable Hide／Auric Gold；Perfect 50+：Sovereign Iron／Undying Hide／Eternal Gold），以及 `Abyss` 嘅 `Preserved Cranium`（珠寶）、`Gnawed`（Max ilvl 64）、`Ancient` 各部位同 `Ritual` 嘅 `Dextral Necromancy`／`Dextral Erasure`（2026-12-29 實測核實）。
+  - 部位分開對應：腰帶 Forgemark 用 Hide、Bone 用 Collarbone（唔共用）；珠寶 `BonePrice` 修正為 `BoneCranium`（唔再跌落 `BoneRib`）。
+- **P1-E 每步快取停手檢查**：每步流程卡頂部自動以快取成品價比較「呢步預期成本＋剩餘累計預期成本 vs 成品最平價」，超價標紅 `■ 停手`；附查價時間戳，唔每步打官方 API（避 429）。
+- **P1-B ilvl>64 策略警告**：解析裝備／產生計劃時，若 `ilvl > 64`，警告平檔重鑄同破碎骨 Gnawed（Max ilvl 64）用唔到、顯示平檔 vs Greater 實際價差，並按 `AffixDb` 自動列出鎖 `ilvl ≤ 64` 會失去邊啲高 Tier（ilvl 65–82）；`ilvl ≤ 64` 路線會列出平檔 Forgemark。
 
 ## v1.11 更新（2026-12-29，Lam：加入褻瀆/重鑄等機制，最大機率；成本太貴唔好用，寫備注）
 - 下一步候選路線比較表（右邊流程圖頂 + 文字版）：崇高（鎖邊/唔鎖/Greater/Perfect 最低詞級）、

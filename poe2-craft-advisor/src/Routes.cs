@@ -172,13 +172,15 @@ internal static class RoutePlanner
                 int poolN = normal.PoolFamilies + exclCount;
                 string boneName = BoneName(s.ClassKey);
                 double bonePrice = BonePrice(s.ClassKey, prices);
+                double necroPrice = NecromancyPrice(isPrefix, prices);
+                string necroSide = isPrefix ? "Sinistral" : "Dextral";
                 string poolNote = excl is null
                     ? $"池 = 普通{sideTw}池 {normal.PoolFamilies} family + 褻瀆專屬（數目未核實，未計入，成功率係上限估計）"
                     : $"池 = 普通{sideTw}池 {normal.PoolFamilies} + 褻瀆專屬 {exclCount} = {poolN} family";
                 string fullNote = open > 0 ? "" : "；呢邊已滿，落 Bone 會先隨機移除一條同邊詞（可能移除好詞）";
-                routes.Add(new("desecrated", $"褻瀆 {boneName} + Necromancy 鎖{sideTw}（Well of Souls 三揀一）",
+                routes.Add(new("desecrated", $"褻瀆 {boneName} + {necroSide} Necromancy 鎖{sideTw}（Well of Souls 三揀一）",
                     new[] { "desecrated" }, DesecratedHitPct(poolN, false),
-                    Cost(bonePrice, prices.OmenNecromancy),
+                    Cost(bonePrice, necroPrice),
                     "一件只可一條褻瀆詞；唔啱要用 Omen of Light+無效石移除先可重試（貴）" + fullNote,
                     $"三個唔同 family 不放回抽，命中 = 3÷{poolN}。{poolNote}。Ancient Bone（最低詞級 40）池再細啲但貴好多。"));
                 var ancient = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
@@ -187,15 +189,15 @@ internal static class RoutePlanner
                 {
                     int ancientN = ancient.PoolFamilies + exclCount;
                     routes.Add(new("desecrated-ancient",
-                        $"褻瀆 Ancient Bone（最低詞級 40）+ Necromancy 鎖{sideTw}（三揀一）",
+                        $"褻瀆 Ancient Bone（最低詞級 40）+ {necroSide} Necromancy 鎖{sideTw}（三揀一）",
                         new[] { "desecrated" }, DesecratedHitPct(ancientN, false),
-                        Cost(prices.BoneAncient, prices.OmenNecromancy),
+                        Cost(AncientBonePrice(s.ClassKey, prices), necroPrice),
                         "一件只可一條褻瀆詞；Ancient Bone 通常貴好多，成本備注要睇" + fullNote,
                         $"最低詞綴等級 40 過濾普通池到 {ancient.PoolFamilies} family，總池 {ancientN}，命中 = 3÷{ancientN}。"));
                 }
-                routes.Add(new("desecrated-echoes", $"褻瀆 {boneName} + Necromancy + Abyssal Echoes（重抽一組三揀一）",
+                routes.Add(new("desecrated-echoes", $"褻瀆 {boneName} + {necroSide} Necromancy + Abyssal Echoes（重抽一組三揀一）",
                     new[] { "desecrated" }, DesecratedHitPct(poolN, true),
-                    Cost(bonePrice, prices.OmenNecromancy, prices.OmenEchoes),
+                    Cost(bonePrice, necroPrice, prices.OmenEchoes),
                     "同上；Echoes 令命中率近乎翻倍但 Omen 價要計" + fullNote,
                     $"兩組三揀一（可保留第一組），命中 = 1-(1-3÷{poolN})²。{poolNote}。"));
             }
@@ -227,19 +229,35 @@ internal static class RoutePlanner
             if (presentSide.Count > 0)
             {
                 var presentAfter = s.PresentFamilies.Except(new[] { presentSide[0] }).ToList();
-                foreach (var (label, floor, price) in new[]
+                var (cheapName, cheapPrice, greaterName, greaterPrice, perfectName, perfectPrice) =
+                    ForgemarkTierInfo(s.ClassKey, prices);
+                // v1.12 (P1-B): ilvl <= 64 先可以用平檔 Forgemark（Crimson Iron / Scarlet Hide / Vermilion Gold）
+                if (s.ItemLevel!.Value <= 64)
                 {
-                    ("Greater Forgemark 重鑄（換走一條垃圾詞，最低詞級 35）", 35, prices.ForgemarkGreater),
-                    ("Perfect Forgemark 重鑄（最低詞級 50）", 50, prices.ForgemarkPerfect),
+                    var cheapProb = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
+                        presentAfter, 1, 1, true, 0)?.ProbPct;
+                    if (cheapProb is not null)
+                        routes.Add(new("forgemark-cheap", $"平檔 Forgemark 重鑄（{cheapName}，限 ilvl≤64）",
+                            new[] { "fracturing" }, cheapProb, Cost(cheapPrice),
+                            "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；目前只計單換 1 條",
+                            $"ilvl≤64 可用平檔 {cheapName}（比 Greater 平 80–280 倍），無最低詞級過濾。"));
+                }
+                string ilvlJumpNote = s.ItemLevel!.Value > 64
+                    ? $"（ilvl {s.ItemLevel} > 64，平檔 {cheapName} 用唔到，被迫用貴檔）"
+                    : "";
+                foreach (var (id, label, floor, price) in new[]
+                {
+                    ("forgemark-35", $"Greater Forgemark 重鑄（{greaterName}，最低詞級 35）", 35, greaterPrice),
+                    ("forgemark-50", $"Perfect Forgemark 重鑄（{perfectName}，最低詞級 50）", 50, perfectPrice),
                 })
                 {
                     var prob = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
                         presentAfter, 1, 1, true, floor)?.ProbPct;
                     if (prob is null) continue;
-                    routes.Add(new($"forgemark-{floor}", label, new[] { "fracturing" }, prob,
+                    routes.Add(new(id, label, new[] { "fracturing" }, prob,
                         Cost(price),
-                        "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；揀邊條換由你定，唔會傷其他詞",
-                        $"聯盟 Reforging Bench（Varric）：標記一條{sideTw}垃圾詞換隨機新詞並鎖死。材料跟部位（武器 Sanguine/Sovereign Iron 等）。"));
+                        "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；揀邊條換由你定，唔會傷其他詞（目前只計單換 1 條）",
+                        $"聯盟 Reforging Bench（Varric）：標記一條{sideTw}垃圾詞換隨機新詞並鎖死。{ilvlJumpNote}"));
                 }
             }
         }
@@ -252,7 +270,7 @@ internal static class RoutePlanner
             double removeOk = sideMods > 0 ? Math.Max(0, sideMods - 1) / (double)sideMods : 0;
             routes.Add(new("chaos-erasure", $"混沌石 + {(isPrefix ? "Sinistral" : "Dextral")} Erasure（移除{sideTw}再加）",
                 new[] { "chaos" }, removeOk * poolProb,
-                Cost(prices.Chaos, prices.OmenErasure),
+                Cost(prices.Chaos, ErasurePrice(isPrefix, prices)),
                 "隨機移除同邊一條，可能移除好詞；可重複但每次都賭",
                 $"成功率估計 = 移除到垃圾詞（{Math.Max(0, sideMods - 1)}/{sideMods}）× 加到目標（池計 {Planner.FormatPct(poolProb)}）。Whittling 版移除最低詞級嗰條，垃圾詞係最低先 deterministic，唔好亂用。"));
         }
@@ -297,11 +315,55 @@ internal static class RoutePlanner
         _ => "Preserved Rib（肋骨）",
     };
 
-    private static double BonePrice(string classKey, CurrencyPrices p) => classKey switch
+    /// <summary>v1.12 (F1): Bone 部位對應（腰帶歸 Collarbone；珠寶歸 Cranium 唔再跌落 Rib）。</summary>
+    internal static double BonePrice(string classKey, CurrencyPrices p) => classKey switch
     {
         "two_hand_swords" => p.BoneJawbone,
         "belts" or "rings" or "amulets" => p.BoneCollarbone,
+        _ when classKey.StartsWith("jewel") => p.BoneCranium,
         _ => p.BoneRib,
+    };
+
+    internal static double AncientBonePrice(string classKey, CurrencyPrices p)
+    {
+        double slot = classKey switch
+        {
+            "two_hand_swords" => p.BoneAncientJawbone,
+            "belts" or "rings" or "amulets" => p.BoneAncientCollarbone,
+            _ when classKey.StartsWith("jewel") => 0,
+            _ => p.BoneAncientRib,
+        };
+        return slot > 0 ? slot : p.BoneAncient;
+    }
+
+    internal static double NecromancyPrice(bool isPrefix, CurrencyPrices p) =>
+        !isPrefix && p.OmenNecromancyDextral > 0 ? p.OmenNecromancyDextral : p.OmenNecromancy;
+
+    internal static double ErasurePrice(bool isPrefix, CurrencyPrices p) =>
+        !isPrefix && p.OmenErasureDextral > 0 ? p.OmenErasureDextral : p.OmenErasure;
+
+    /// <summary>
+    /// v1.12 (F1+B): Forgemark 部位對應（腰帶歸 Hide，同 Bone 嘅 Collarbone 分開！）。
+    /// 平檔 Max ilvl 64：Crimson Iron／Scarlet Hide／Vermilion Gold；
+    /// Greater（35+）：Sanguine Iron／Incurable Hide／Auric Gold；
+    /// Perfect（50+）：Sovereign Iron／Undying Hide／Eternal Gold。
+    /// </summary>
+    internal static (string CheapName, double CheapPrice, string GreaterName, double GreaterPrice, string PerfectName, double PerfectPrice)
+        ForgemarkTierInfo(string classKey, CurrencyPrices p) => classKey switch
+    {
+        "two_hand_swords" => (
+            "Crimson Iron", p.ForgemarkCrimsonIron,
+            "Sanguine Iron", p.ForgemarkSanguineIron > 0 ? p.ForgemarkSanguineIron : p.ForgemarkGreater,
+            "Sovereign Iron", p.ForgemarkSovereignIron > 0 ? p.ForgemarkSovereignIron : p.ForgemarkPerfect),
+        "rings" or "amulets" => (
+            "Vermilion Gold", p.ForgemarkVermilionGold,
+            "Auric Gold", p.ForgemarkAuricGold > 0 ? p.ForgemarkAuricGold : p.ForgemarkGreater,
+            "Eternal Gold", p.ForgemarkEternalGold > 0 ? p.ForgemarkEternalGold : p.ForgemarkPerfect),
+        // 防具＋腰帶（belts 用 Hide，唔好同 Bone 嘅 Collarbone 共用！）
+        _ => (
+            "Scarlet Hide", p.ForgemarkScarletHide,
+            "Incurable Hide", p.ForgemarkIncurableHide > 0 ? p.ForgemarkIncurableHide : p.ForgemarkGreater,
+            "Undying Hide", p.ForgemarkUndyingHide > 0 ? p.ForgemarkUndyingHide : p.ForgemarkPerfect),
     };
 
     /// <summary>排名 + 成本守則 + 模式推薦。太貴唔做首選。</summary>

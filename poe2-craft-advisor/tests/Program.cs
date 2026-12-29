@@ -706,5 +706,131 @@ Check("v111 routes recalc after step", Math.Abs(R(cmpNext, "desecrated").Success
 Check("v111 vaal danger unranked", R(cmpMax, "vaal").SuccessPct is null
     && R(cmpMax, "vaal").Risk.Contains("不可逆"));
 
+// ---------- v1.12: P0 (F1/F4/F5) + P1 (E/B) ----------
+// F1: Catalog.ItemHas 排除 Implicit / Rune / Enchant，只計明確詞綴
+var topazRing = ItemParser.Parse("""
+Item Class: Rings
+Rarity: Rare
+Storm Band
+Topaz Ring
+--------
+Item Level: 80
+--------
+{ Implicit Modifier }
++28% to Lightning Resistance
+--------
+{ Rune Modifier }
++12% to Fire Resistance
+--------
+{ Suffix Modifier "of the Kiln" (Tier: 2) }
++38% to Cold Resistance
+""");
+var lightTarget = Catalog.Targets.First(t => t.Name.Contains("Lightning"));
+var fireTarget = Catalog.Targets.First(t => t.Name.Contains("Fire"));
+var coldTarget = Catalog.Targets.First(t => t.Name.Contains("Cold"));
+Check("v112 ItemHas excludes Implicit", !Catalog.ItemHas(topazRing, lightTarget));
+Check("v112 ItemHas excludes Rune", !Catalog.ItemHas(topazRing, fireTarget));
+Check("v112 ItemHas matches Suffix", Catalog.ItemHas(topazRing, coldTarget));
+
+// F4: Family -> TradeStatId 接入（只映射已核實，唔估假 ID；項鍊法術技能唔誤映射近戰 ID）
+Check("v112 statId FireResistance", Catalog.TradeStatIdForFamily("FireResistance") == "explicit.stat_3372524247");
+Check("v112 statId IncreasedLife", Catalog.TradeStatIdForFamily("IncreasedLife") == "explicit.stat_3299347043");
+Check("v112 statId Melee skill", Catalog.TradeStatIdForFamily("IncreaseSocketedGemLevel", "+2 to Level of all Melee Skills") == "explicit.stat_9187492");
+Check("v112 statId Spell skill not melee", Catalog.TradeStatIdForFamily("IncreaseSocketedGemLevel", "+2 to Level of all Spell Skills") == "");
+Check("v112 statId unverified empty", Catalog.TradeStatIdForFamily("ChaosResistance") == "");
+var v112Targets = new[]
+{
+    new CraftTarget("火焰抗性", "Suffix", Catalog.TradeStatIdForFamily("FireResistance"), "", "FireResistance"),
+    new CraftTarget("混沌抗性", "Suffix", Catalog.TradeStatIdForFamily("ChaosResistance"), "", "ChaosResistance"),
+};
+var flt = Catalog.BuildTradeFilters(topazRing, v112Targets);
+Check("v112 filter includes target fire + existing cold", flt.StatIds.Contains("explicit.stat_3372524247")
+    && flt.StatIds.Contains("explicit.stat_4220027924"));
+Check("v112 filter excludes implicit lightning", !flt.StatIds.Contains("explicit.stat_1671376347"));
+Check("v112 filter reports missing chaos", flt.HasMissing && flt.MissingNames.Contains("混沌抗性"));
+
+// F1: MaterialPrices.ToChaosMap 含 Forgemarks / Cranium / Gnawed / Ancient / Dextral Omen
+var v112Ninja = MaterialPrices.ToChaosMap(new[]
+{
+    ("crimson-iron", 0.00337),
+    ("scarlet-hide", 0.00441),
+    ("vermilion-gold", 0.01856),
+    ("sanguine-iron", 0.9431),
+    ("incurable-hide", 0.3842),
+    ("auric-gold", 1.87),
+    ("sovereign-iron", 6.64),
+    ("undying-hide", 6.97),
+    ("eternal-gold", 6.54),
+    ("preserved-cranium", 0.3299),
+    ("gnawed-jawbone", 0.0188),
+    ("ancient-rib", 2.59),
+    ("omen-of-dextral-necromancy", 0.2728),
+    ("omen-of-dextral-erasure", 6.8),
+}, chaosPerDivine: 16.46);
+Check("v112 map crimson-iron", v112Ninja.ContainsKey("forgemark-crimson-iron") && v112Ninja["forgemark-crimson-iron"] > 0.05);
+Check("v112 map sanguine-iron", v112Ninja.ContainsKey("forgemark-sanguine-iron") && v112Ninja["forgemark-sanguine-iron"] > 15);
+Check("v112 map incurable-hide", v112Ninja.ContainsKey("forgemark-incurable-hide") && v112Ninja["forgemark-incurable-hide"] > 6);
+Check("v112 map auric-gold", v112Ninja.ContainsKey("forgemark-auric-gold") && v112Ninja["forgemark-auric-gold"] > 30);
+Check("v112 map preserved-cranium", v112Ninja.ContainsKey("bone-cranium") && v112Ninja["bone-cranium"] > 5);
+Check("v112 map gnawed-jawbone", v112Ninja.ContainsKey("bone-gnawed-jawbone"));
+Check("v112 map ancient-rib", v112Ninja.ContainsKey("bone-ancient-rib") && v112Ninja["bone-ancient-rib"] > 40);
+Check("v112 map dextral necromancy", v112Ninja.ContainsKey("omen-necromancy-dextral"));
+Check("v112 map dextral erasure", v112Ninja.ContainsKey("omen-erasure-dextral"));
+
+// F1: 部位對應（珠寶用 Cranium 唔跌 Rib；腰帶 Bone=Collarbone、Forgemark=Hide 分開對應）
+var slotPrices = new CurrencyPrices
+{
+    BoneRib = 0.25, BoneJawbone = 0.15, BoneCollarbone = 1.45, BoneCranium = 5.43,
+    ForgemarkCrimsonIron = 0.055, ForgemarkScarletHide = 0.073, ForgemarkVermilionGold = 0.31,
+    ForgemarkSanguineIron = 15.5, ForgemarkIncurableHide = 6.3, ForgemarkAuricGold = 30.8,
+    OmenNecromancy = 5.5, OmenNecromancyDextral = 4.5,
+    OmenErasure = 120, OmenErasureDextral = 110,
+};
+Check("v112 jewel BonePrice uses Cranium", Math.Abs(RoutePlanner.BonePrice("jewel_ruby", slotPrices) - 5.43) < 1e-9);
+Check("v112 belt BonePrice uses Collarbone", Math.Abs(RoutePlanner.BonePrice("belts", slotPrices) - 1.45) < 1e-9);
+var beltFm = RoutePlanner.ForgemarkTierInfo("belts", slotPrices);
+Check("v112 belt Forgemark uses Hide not Gold", beltFm.CheapName == "Scarlet Hide" && Math.Abs(beltFm.GreaterPrice - 6.3) < 1e-9);
+var ringFm = RoutePlanner.ForgemarkTierInfo("rings", slotPrices);
+Check("v112 ring Forgemark uses Gold", ringFm.CheapName == "Vermilion Gold" && Math.Abs(ringFm.GreaterPrice - 30.8) < 1e-9);
+Check("v112 suffix uses Dextral Necromancy", Math.Abs(RoutePlanner.NecromancyPrice(false, slotPrices) - 4.5) < 1e-9);
+Check("v112 prefix uses Sinistral Necromancy", Math.Abs(RoutePlanner.NecromancyPrice(true, slotPrices) - 5.5) < 1e-9);
+Check("v112 suffix uses Dextral Erasure", Math.Abs(RoutePlanner.ErasurePrice(false, slotPrices) - 110) < 1e-9);
+
+// P1-E: 每步快取成品價停手檢查
+var cpNoPrice = Planner.EvaluateStepCheckpoint(5, 10, null, null);
+Check("v112 checkpoint no price", !cpNoPrice.HasFinishedPrice && !cpNoPrice.ShouldStop);
+var cpOk = Planner.EvaluateStepCheckpoint(2, 6, 15, new DateTimeOffset(2026, 12, 29, 23, 45, 0, TimeSpan.FromHours(8)));
+Check("v112 checkpoint ok with timestamp", cpOk.HasFinishedPrice && !cpOk.ShouldStop && cpOk.Summary.Contains("23:45"));
+var cpStopStep = Planner.EvaluateStepCheckpoint(18, 25, 15, new DateTimeOffset(2026, 12, 29, 23, 45, 0, TimeSpan.FromHours(8)));
+Check("v112 checkpoint stop when step > finished", cpStopStep.ShouldStop && cpStopStep.Summary.Contains("■ 停手"));
+var cpStopCum = Planner.EvaluateStepCheckpoint(4, 20, 15, new DateTimeOffset(2026, 12, 29, 23, 45, 0, TimeSpan.FromHours(8)));
+Check("v112 checkpoint stop when remaining > finished", cpStopCum.ShouldStop && cpStopCum.Summary.Contains("剩餘累計"));
+
+// P1-B: ilvl>64 策略警告 + 鎖 ilvl≤64 失去嘅高 Tier（65–82）+ ilvl≤64 路線顯示平檔 Forgemark
+var ringLosses = AffixDb.HighTiersLostAtIlvl64("rings", 82, new[] { "FireResistance", "ChaosResistance" });
+Check("v112 ring ilvl82 loses Fire+Chaos high tiers", ringLosses.Count == 2 && ringLosses.Any(x => x.Family == "FireResistance" && x.BestAtItemIlvl > 64));
+Check("v112 ring ilvl64 no high tier loss", AffixDb.HighTiersLostAtIlvl64("rings", 64).Count == 0);
+var warn82 = AffixDb.Ilvl64StrategyWarning("rings", 82, slotPrices, new[] { "FireResistance" });
+Check("v112 ilvl82 warning shows price jump + lost tier", warn82 is not null
+    && warn82.Contains("Vermilion Gold") && warn82.Contains("Auric Gold") && warn82.Contains("鎖64"));
+var note64 = AffixDb.Ilvl64StrategyWarning("rings", 64, slotPrices);
+Check("v112 ilvl64 positive note", note64 is not null && note64.Contains("≤ 64"));
+var state64 = new CraftState
+{
+    Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 4,
+    ClassKey = "rings", ItemLevel = 64,
+    PresentFamilies = new() { "IncreasedLife", "ColdResistance" }, PrefixMods = 2, SuffixMods = 2,
+};
+var cmp64 = RoutePlanner.Compare(state64, new CraftTarget("火焰抗性", "Suffix", "", "", "FireResistance"), 8, slotPrices, RouteMode.CostFirst, 20);
+Check("v112 ilvl64 includes cheap forgemark", cmp64.Routes.Any(r => r.Id == "forgemark-cheap" && r.Name.Contains("Vermilion Gold")));
+var state80 = new CraftState
+{
+    Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 4,
+    ClassKey = "rings", ItemLevel = 80,
+    PresentFamilies = new() { "IncreasedLife", "ColdResistance" }, PrefixMods = 2, SuffixMods = 2,
+};
+var cmp80 = RoutePlanner.Compare(state80, new CraftTarget("火焰抗性", "Suffix", "", "", "FireResistance"), 8, slotPrices, RouteMode.CostFirst, 20);
+Check("v112 ilvl80 excludes cheap forgemark", cmp80.Routes.All(r => r.Id != "forgemark-cheap"));
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;
