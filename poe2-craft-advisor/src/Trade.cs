@@ -146,15 +146,36 @@ internal static class MaterialPrices
         ("bone-rib", "Abyss", "preserved-rib"),
         ("bone-jawbone", "Abyss", "preserved-jawbone"),
         ("bone-collarbone", "Abyss", "preserved-collarbone"),
-        // v1.11 route materials (ids best-effort; missing lines stay manual)
+        ("bone-cranium", "Abyss", "preserved-cranium"),
+        // v1.12 live-verified Gnawed (ilvl<=64) & Ancient (minModLevel 40) bones
+        ("bone-gnawed-rib", "Abyss", "gnawed-rib"),
+        ("bone-gnawed-jawbone", "Abyss", "gnawed-jawbone"),
+        ("bone-gnawed-collarbone", "Abyss", "gnawed-collarbone"),
+        ("bone-ancient-rib", "Abyss", "ancient-rib"),
+        ("bone-ancient-jawbone", "Abyss", "ancient-jawbone"),
+        ("bone-ancient-collarbone", "Abyss", "ancient-collarbone"),
+        // v1.11/v1.12 route materials (verified live on poe.ninja 2026-12-29)
         ("perfect-exalted", "Currency", "perfect-exalted-orb"),
         ("fracturing", "Currency", "fracturing-orb"),
+        // Note: omen-of-homogenising-exaltation removed in 1.0.0c; kept graceful (stays 0/未計 if absent)
         ("omen-homogenising", "Ritual", "omen-of-homogenising-exaltation"),
-        ("omen-necromancy", "Abyss", "omen-of-sinistral-necromancy"),
-        ("omen-echoes", "Abyss", "omen-of-abyssal-echoes"),
-        ("omen-light", "Abyss", "omen-of-light"),
+        ("omen-necromancy", "Ritual", "omen-of-sinistral-necromancy"),
+        ("omen-necromancy-dextral", "Ritual", "omen-of-dextral-necromancy"),
+        ("omen-echoes", "Ritual", "omen-of-abyssal-echoes"),
+        ("omen-light", "Ritual", "omen-of-light"),
         ("omen-erasure", "Ritual", "omen-of-sinistral-erasure"),
+        ("omen-erasure-dextral", "Ritual", "omen-of-dextral-erasure"),
         ("perfect-essence", "Essences", "perfect-essence-of-the-body"),
+        // v1.12 live-verified Forgemarks (poe.ninja type=Forgemarks, 2026-12-29)
+        ("forgemark-crimson-iron", "Forgemarks", "crimson-iron"),
+        ("forgemark-scarlet-hide", "Forgemarks", "scarlet-hide"),
+        ("forgemark-vermilion-gold", "Forgemarks", "vermilion-gold"),
+        ("forgemark-sanguine-iron", "Forgemarks", "sanguine-iron"),
+        ("forgemark-incurable-hide", "Forgemarks", "incurable-hide"),
+        ("forgemark-auric-gold", "Forgemarks", "auric-gold"),
+        ("forgemark-sovereign-iron", "Forgemarks", "sovereign-iron"),
+        ("forgemark-undying-hide", "Forgemarks", "undying-hide"),
+        ("forgemark-eternal-gold", "Forgemarks", "eternal-gold"),
     };
 
     /// <summary>Shown next to auto-fetched prices: source + what the number is/isn't.</summary>
@@ -180,12 +201,12 @@ internal static class MaterialPrices
     {
         var result = new MaterialPriceResult { FetchedAt = DateTimeOffset.Now };
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.8 (personal price check)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.12 (personal price check)");
         var allLines = new List<(string, double)>();
         double chaosPerDivine = 0;
         try
         {
-            foreach (string category in new[] { "Currency", "Ritual", "Essences", "Abyss" })
+            foreach (string category in new[] { "Currency", "Ritual", "Essences", "Abyss", "Forgemarks" })
             {
                 string url = "https://poe.ninja/poe2/api/economy/exchange/current/overview" +
                     $"?league={Uri.EscapeDataString(league)}&type={category}";

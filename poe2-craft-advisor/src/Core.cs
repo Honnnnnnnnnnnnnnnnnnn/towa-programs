@@ -157,8 +157,56 @@ internal static class Catalog
         new("生命偷取 Life Leech", "Suffix", new[]{"Leeched as Life","偷取"}, "", 5, ""),
     };
 
+    /// <summary>v1.12 (F1): 只計明確詞綴（Prefix/Suffix/Explicit/Desecrated），排除底材自帶 Implicit、Rune、Enchant。</summary>
     public static bool ItemHas(ItemInfo item, TargetMod t) =>
-        item.Mods.Any(m => t.Keywords.Any(k => m.Text.Contains(k, StringComparison.OrdinalIgnoreCase)));
+        item.Mods.Any(m => m.Kind is "Prefix" or "Suffix" or "Explicit" or "Desecrated"
+            && t.Keywords.Any(k => m.Text.Contains(k, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>v1.12 (F4): 已核實嘅官方 trade2 explicit stat ID（只收錄已核實條目，唔估／唔寫假 ID）。</summary>
+    public static string TradeStatIdForFamily(string family, string displayText = "") => family switch
+    {
+        "IncreasedLife" => "explicit.stat_3299347043",
+        "FireResistance" => "explicit.stat_3372524247",
+        "ColdResistance" => "explicit.stat_4220027924",
+        "LightningResistance" => "explicit.stat_1671376347",
+        "IncreasedAttackSpeed" => "explicit.stat_681332047",
+        // 項鍊 IncreaseSocketedGemLevel 有多種技能類型，只喺明確係近戰技能時先對應 Melee stat ID
+        "IncreaseSocketedGemLevel" when displayText.Contains("Melee", StringComparison.OrdinalIgnoreCase)
+            || displayText.Contains("近戰", StringComparison.Ordinal) => "explicit.stat_9187492",
+        _ => "",
+    };
+
+    /// <summary>v1.12 (F4): 整理送去官方 trade2 嘅篩選條件，明列實際送出詞同漏篩詞。</summary>
+    public static TradeFilterReport BuildTradeFilters(ItemInfo? item, IEnumerable<CraftTarget> selectedTargets)
+    {
+        var statIds = new List<string>();
+        var included = new List<string>();
+        var missing = new List<string>();
+        void AddStat(string id, string label)
+        {
+            if (!statIds.Contains(id))
+            {
+                statIds.Add(id);
+                included.Add(label);
+            }
+        }
+        foreach (var t in selectedTargets)
+        {
+            string id = t.TradeStatId.Length > 0 ? t.TradeStatId : TradeStatIdForFamily(t.Family, t.Name);
+            if (id.Length > 0) AddStat(id, t.Name);
+            else if (!missing.Contains(t.Name)) missing.Add(t.Name);
+        }
+        if (item is not null)
+            foreach (var t in Targets)
+                if (t.TradeStatId.Length > 0 && ItemHas(item, t))
+                    AddStat(t.TradeStatId, $"{t.Name}（已有）");
+        return new TradeFilterReport(statIds, included, missing);
+    }
+}
+
+internal sealed record TradeFilterReport(List<string> StatIds, List<string> IncludedNames, List<string> MissingNames)
+{
+    public bool HasMissing => MissingNames.Count > 0;
 }
 
 // ---------- Craft planner ----------
@@ -189,12 +237,21 @@ internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 
     // Essence: Greater Essence of the Body price as the labelled representative only;
     // other kinds/tiers differ and must be checked separately (v1.7 cost honesty).
     public double Essence;
-    // Desecrated bones, Preserved tier (Ancient/Altered tiers cost more, not modelled).
-    public double BoneRib, BoneJawbone, BoneCollarbone;
-    // v1.11 route materials (0 = unknown, cost shown 未計, never invented)
+    // Desecrated bones, Preserved tier (v1.12: added Preserved Cranium for jewels, Gnawed ilvl<=64 & Ancient per-slot).
+    public double BoneRib, BoneJawbone, BoneCollarbone, BoneCranium;
+    public double BoneGnawedRib, BoneGnawedJawbone, BoneGnawedCollarbone;
+    public double BoneAncientRib, BoneAncientJawbone, BoneAncientCollarbone;
+    // v1.11/v1.12 route materials (0 = unknown, cost shown 未計, never invented)
     public double GreaterExalted, PerfectExalted;
-    public double OmenHomogenising, OmenNecromancy, OmenEchoes, OmenLight, OmenErasure;
+    public double OmenHomogenising, OmenNecromancy, OmenNecromancyDextral, OmenEchoes, OmenLight, OmenErasure, OmenErasureDextral;
     public double BoneAncient, PerfectEssence, Fracturing, ForgemarkGreater, ForgemarkPerfect;
+    // v1.12 live-verified Forgemarks per slot (poe.ninja Forgemarks category):
+    // ilvl<=64 cheap: Crimson Iron / Scarlet Hide / Vermilion Gold
+    // Greater (35+): Sanguine Iron / Incurable Hide / Auric Gold
+    // Perfect (50+): Sovereign Iron / Undying Hide / Eternal Gold
+    public double ForgemarkCrimsonIron, ForgemarkScarletHide, ForgemarkVermilionGold;
+    public double ForgemarkSanguineIron, ForgemarkIncurableHide, ForgemarkAuricGold;
+    public double ForgemarkSovereignIron, ForgemarkUndyingHide, ForgemarkEternalGold;
     public double BaseItem; // one extra same-base item for 3-to-1 reforging
     public double DivineInChaos, ExaltedInChaos; // for converting listing prices
 }
@@ -622,4 +679,31 @@ internal static class Planner
             ? $"⚠ 唔好做，直接買！預期做裝成本約 {expectedChaos:0.#} chaos（下限估計，未計滿位救援同 Gold fee，實際通常更高），貴過市場成品最低 {cheapestFinishedChaos.Value:0.#} chaos。"
             : $"可以做：預期成本約 {expectedChaos:0.#} chaos（下限估計，未計滿位救援同 Gold fee，實際通常更高），平過成品最低 {cheapestFinishedChaos.Value:0.#} chaos（但記住係期望值，運氣差可以貴好多）。";
     }
+
+    /// <summary>
+    /// v1.12 (P1-E): 用快取成品價做每步停手檢查（唔每步打官方 API 避 429）。
+    /// 比較下一步預期成本＋由呢步起剩餘累計預期成本 vs 成品最平價，超價標 ■停手。
+    /// </summary>
+    public static StepCheckpoint EvaluateStepCheckpoint(
+        double stepExpectedChaos, double remainingCumulativeChaos,
+        double? cheapestFinishedChaos, DateTimeOffset? checkedAt)
+    {
+        if (cheapestFinishedChaos is not { } fin || fin <= 0)
+            return new StepCheckpoint(false, false, "未查成品價（先撳「查成品價並對比」啟用每步停手檢查）");
+        string ts = checkedAt is { } t ? $"{t:HH:mm} 查價" : "快取價";
+        if (stepExpectedChaos <= 0 && remainingCumulativeChaos <= 0)
+            return new StepCheckpoint(false, true, $"✓ 成品最平約 {fin:0.#} chaos（{ts}；材料價未填）");
+        bool stop = stepExpectedChaos > fin || remainingCumulativeChaos > fin;
+        if (stop)
+        {
+            string reason = stepExpectedChaos > fin
+                ? $"呢步約 {stepExpectedChaos:0.#}c 已貴過成品 {fin:0.#}c"
+                : $"剩餘累計約 {remainingCumulativeChaos:0.#}c 貴過成品 {fin:0.#}c";
+            return new StepCheckpoint(true, true, $"■ 停手：{reason}（{ts}，直接買成品更抵）");
+        }
+        return new StepCheckpoint(false, true,
+            $"✓ 可繼續：呢步約 {stepExpectedChaos:0.#}c｜剩餘約 {remainingCumulativeChaos:0.#}c ≤ 成品 {fin:0.#}c（{ts}）");
+    }
 }
+
+internal sealed record StepCheckpoint(bool ShouldStop, bool HasFinishedPrice, string Summary);

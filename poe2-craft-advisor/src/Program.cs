@@ -159,10 +159,12 @@ internal sealed class MainForm : Form
     private sealed record ActualOption(string Side, string Text, string Family, string Display)
     { public override string ToString() => Display; }
     private UpdateManifest? _pendingUpdate;
-    // v1.11 路線模式 + 最近查到嘅成品最平價（太貴判斷用）
+    // v1.11/v1.12 路線模式 + 最近查到嘅成品最平價（太貴判斷 + 每步停手檢查用，貼新裝必清）
     private readonly RadioButton _modeMax = new() { Text = "最大機率優先", Checked = true, AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
     private readonly RadioButton _modeCost = new() { Text = "成本優先（最抵）", AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
     private double? _cheapestFinished;
+    private DateTimeOffset? _cheapestFinishedAt;
+    private Dictionary<string, double> _autoPrices = new();
     private RouteMode CurrentMode => _modeCost.Checked ? RouteMode.CostFirst : RouteMode.MaxChance;
     private string? _stagedBat;
 
@@ -170,7 +172,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.11.3";
+        Text = "PoE2 做裝顧問 v1.12.0";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -283,7 +285,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.11.3｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
+            Text = "v1.12.0｜路線比較 · 每步快取停手檢查 · ilvl≤64 檔次與高 Tier 警告 · 詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -700,13 +702,19 @@ internal sealed class MainForm : Form
             return;
         }
         _item = ItemParser.Parse(_paste.Text);
+        // v1.12 (F5): 貼新裝必須清舊成品價快取，避免上一件裝嘅成品價殘留誤判
+        _cheapestFinished = null;
+        _cheapestFinishedAt = null;
         _syncing = true;
         var (maxP, maxS) = _item.SlotCaps();
-        if (_rarity.Items.Contains(_item.Rarity)) _rarity.SelectedItem = _item.Rarity;
+        string normRarity = _item.Rarity switch { "魔法" => "Magic", "稀有" => "Rare", var r => r };
+        if (_rarity.Items.Contains(normRarity)) _rarity.SelectedItem = normRarity;
+        int openP = Math.Max(0, maxP - _item.PrefixCount - _item.DesecratedPrefixCount);
+        int openS = Math.Max(0, maxS - _item.SuffixCount - _item.DesecratedSuffixCount);
         if (_item.HasSideInfo)
         {
-            _openP.Value = Math.Clamp(maxP - _item.PrefixCount, 0, 3);
-            _openS.Value = Math.Clamp(maxS - _item.SuffixCount, 0, 3);
+            _openP.Value = Math.Clamp(openP, 0, 3);
+            _openS.Value = Math.Clamp(openS, 0, 3);
         }
         _totalMods.Value = Math.Clamp(_item.Mods.Count(m => m.Kind is "Prefix" or "Suffix" or "Explicit" or "Desecrated"), 0, 6);
         if (_item.Base.Length > 0) _baseType.Text = _item.Base;
@@ -715,7 +723,7 @@ internal sealed class MainForm : Form
         sb.AppendLine($"解析結果：{_item.Name}（{_item.Base}）");
         sb.AppendLine($"稀有度 {_item.Rarity}｜ilvl {_item.ItemLevel?.ToString() ?? "?"}｜類別 {_item.ItemClass}");
         if (_item.HasSideInfo)
-            sb.AppendLine($"前綴 {_item.PrefixCount}/{maxP}（空 {maxP - _item.PrefixCount}）｜後綴 {_item.SuffixCount}/{maxS}（空 {maxS - _item.SuffixCount}）");
+            sb.AppendLine($"前綴 {_item.PrefixCount + _item.DesecratedPrefixCount}/{maxP}（空 {openP}）｜後綴 {_item.SuffixCount + _item.DesecratedSuffixCount}/{maxS}（空 {openS}）");
         else
             sb.AppendLine("⚠ 文字入面冇前綴/後綴標記（要用 Ctrl+Alt+C 進階複製先有）。請喺左邊手動填空前綴/空後綴。");
         if (_item.Corrupted) sb.AppendLine("⚠ 已汙染，唔可以再改詞綴。");
@@ -727,12 +735,15 @@ internal sealed class MainForm : Form
         // v1.9：解析即建立實作 session，左邊進度同右邊流程同步
         _session = CraftSession.FromItem(_item, SelectedTargets());
         RefreshProgressUI();
-        sb.AppendLine("下一步：揀目標詞綴，撳「一鍵：自動查價＋計劃＋成品對比」；跟住做嗰陣喺「實作進度」填實際出嘅詞，右邊即時更新。");
+        // v1.12 (P1-B): 解析完即顯示 ilvl≤64 策略／高 Tier 損失提示
+        if (AffixDb.Ilvl64StrategyWarning(_session.ClassKey, _item.ItemLevel, Prices()) is { } ilvlNote)
+            sb.AppendLine("\n" + ilvlNote);
+        sb.AppendLine("\n下一步：揀目標詞綴，撳「一鍵：自動查價＋計劃＋成品對比」；跟住做嗰陣喺「實作進度」填實際出嘅詞，右邊即時更新。");
         _output.Text = sb.ToString();
         RenderPlanFlow(CurrentPlan());
         if (_item.Corrupted) ShowBanner("⚠ 件裝已汙染，唔可以再改詞綴。", isError: true);
         else HideBanner();
-        SetStatus($"已解析 {_item.Name}：前綴空 {Math.Max(0, maxP - _item.PrefixCount)}、後綴空 {Math.Max(0, maxS - _item.SuffixCount)}。");
+        SetStatus($"已解析 {_item.Name}：前綴空 {openP}、後綴空 {openS}。");
     }
 
     private List<(CraftTarget, double)> SelectedTargets()
@@ -778,8 +789,10 @@ internal sealed class MainForm : Form
             string name = o.DisplayText + (o.AlreadyOnItem ? "（已有）" : "");
             string prob = o.ProbPct is null ? "5" : o.ProbPct.Value.ToString("0.##");
             int i = _targets.Rows.Add(false, name, o.TierLabel, o.Family.Side == "Prefix" ? "前綴" : "後綴", prob);
+            // v1.12 (F4): 接入已核實嘅官方 TradeStatId，唔再寫死空字串
+            string statId = Catalog.TradeStatIdForFamily(o.Family.Family, o.DisplayText);
             _targets.Rows[i].Tag = new CraftTarget(
-                o.DisplayText, o.Family.Side, "", Family: o.Family.Family, Note:
+                o.DisplayText, o.Family.Side, statId, Family: o.Family.Family, Note:
                 AffixDb.Classes[key].WeightsAvailable
                     ? $"poe2db 權重池機率；可達 {o.ReachableTiers} 階，最高 {o.TierLabel}"
                     : $"poe2db 冇呢類權重，池內 family 等機率估計；可達 {o.ReachableTiers} 階，最高 {o.TierLabel}");
@@ -985,6 +998,7 @@ internal sealed class MainForm : Form
     private CurrencyPrices Prices()
     {
         double Get(string k) => _prices.TryGetValue(k, out var tb) && double.TryParse(tb.Text, out var v) ? v : 0;
+        double Auto(string materialId) => _autoPrices.TryGetValue(materialId, out var v) ? v : 0;
         return new CurrencyPrices
         {
             Transmutation = Get("trans"), Augmentation = Get("aug"), Regal = Get("regal"),
@@ -992,11 +1006,27 @@ internal sealed class MainForm : Form
             OmenSinistral = Get("omenSin"), OmenDextral = Get("omenDex"),
             OmenWhittling = Get("whittling"), Essence = Get("essence"),
             BoneRib = Get("boneRib"), BoneJawbone = Get("boneJawbone"), BoneCollarbone = Get("boneCollarbone"),
+            BoneCranium = Auto("bone-cranium"),
+            BoneGnawedRib = Auto("bone-gnawed-rib"), BoneGnawedJawbone = Auto("bone-gnawed-jawbone"),
+            BoneGnawedCollarbone = Auto("bone-gnawed-collarbone"),
+            BoneAncientRib = Auto("bone-ancient-rib"), BoneAncientJawbone = Auto("bone-ancient-jawbone"),
+            BoneAncientCollarbone = Auto("bone-ancient-collarbone"),
             GreaterExalted = Get("greaterExalted"), PerfectExalted = Get("perfectExalted"),
             OmenHomogenising = Get("omenHomo"), OmenNecromancy = Get("omenNecro"),
+            OmenNecromancyDextral = Auto("omen-necromancy-dextral"),
             OmenEchoes = Get("omenEchoes"), OmenLight = Get("omenLight"), OmenErasure = Get("omenErasure"),
+            OmenErasureDextral = Auto("omen-erasure-dextral"),
             PerfectEssence = Get("perfectEssence"), Fracturing = Get("fracturing"),
             ForgemarkGreater = Get("forgemarkGreater"), ForgemarkPerfect = Get("forgemarkPerfect"),
+            ForgemarkCrimsonIron = Auto("forgemark-crimson-iron"),
+            ForgemarkScarletHide = Auto("forgemark-scarlet-hide"),
+            ForgemarkVermilionGold = Auto("forgemark-vermilion-gold"),
+            ForgemarkSanguineIron = Auto("forgemark-sanguine-iron"),
+            ForgemarkIncurableHide = Auto("forgemark-incurable-hide"),
+            ForgemarkAuricGold = Auto("forgemark-auric-gold"),
+            ForgemarkSovereignIron = Auto("forgemark-sovereign-iron"),
+            ForgemarkUndyingHide = Auto("forgemark-undying-hide"),
+            ForgemarkEternalGold = Auto("forgemark-eternal-gold"),
             BaseItem = Get("baseItem"), BoneAncient = Get("boneAncient"),
             DivineInChaos = Get("divineInChaos"), ExaltedInChaos = Get("exaltedInChaos"),
         };
@@ -1019,6 +1049,7 @@ internal sealed class MainForm : Form
     private void ShowPlan()
     {
         HideBanner();
+        var prices = Prices();
         var plan = CurrentPlan();
         var sb = new System.Text.StringBuilder();
         var session = EnsureSession();
@@ -1032,6 +1063,10 @@ internal sealed class MainForm : Form
         }
         if (session.AllTargetsDone) sb.AppendLine("✓ 目標全部達成，唔使再落材料。");
         sb.AppendLine();
+        // v1.12 (P1-B): ilvl>64 策略警告 + 鎖 ilvl≤64 失去嘅高 Tier（65–82）
+        var focusFamilies = session.RemainingTargets.Select(t => t.Mod.Family).Where(f => f.Length > 0).ToList();
+        if (AffixDb.Ilvl64StrategyWarning(session.ClassKey, session.ItemLevel, prices, focusFamilies) is { } ilvlWarn)
+            sb.AppendLine(ilvlWarn + "\n");
         foreach (var w in plan.Warnings) sb.AppendLine("⚠ " + w + "\n");
         var routeCmp = CurrentRoutes();
         if (routeCmp is not null)
@@ -1053,9 +1088,16 @@ internal sealed class MainForm : Form
             sb.AppendLine();
         }
         int n = 1;
+        double remainingFromHere = plan.TotalExpectedChaos;
         foreach (var step in plan.Steps)
         {
             sb.AppendLine($"{n++}. {step.Title}");
+            if (!step.Optional)
+            {
+                var cp = Planner.EvaluateStepCheckpoint(step.ExpectedCostChaos, remainingFromHere, _cheapestFinished, _cheapestFinishedAt);
+                sb.AppendLine("   停手檢查：" + cp.Summary);
+                remainingFromHere = Math.Max(0, remainingFromHere - step.ExpectedCostChaos);
+            }
             sb.AppendLine("   " + step.Detail);
             if (step.ProbPct is { } sp)
                 sb.AppendLine($"   單次成功率 {Planner.FormatPct(sp)}" +
@@ -1117,15 +1159,17 @@ internal sealed class MainForm : Form
         _output.Text = "查緊官方交易 instant buyout 成品…（只限 securable）";
         try
         {
-            var statIds = targets.Select(t => t.Item1.TradeStatId).Where(s => s.Length > 0).ToList();
-            if (_item is not null)
-                foreach (var t in Catalog.Targets)
-                    if (t.TradeStatId.Length > 0 && Catalog.ItemHas(_item, t) && !statIds.Contains(t.TradeStatId))
-                        statIds.Add(t.TradeStatId);
-
-            var result = await TradeChecker.SearchFinishedAsync(_league.Text.Trim(), _baseType.Text.Trim(), statIds);
+            // v1.12 (F4): 明列實際送出篩選詞同漏篩詞（唔再靜默漏篩）
+            var filter = Catalog.BuildTradeFilters(_item, targets.Select(t => t.Item1));
+            var result = await TradeChecker.SearchFinishedAsync(_league.Text.Trim(), _baseType.Text.Trim(), filter.StatIds);
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("=== 成品比價（instant buyout only）===\n");
+            sb.AppendLine(filter.IncludedNames.Count > 0
+                ? $"實際送出篩選詞（{filter.IncludedNames.Count}）：{string.Join("、", filter.IncludedNames)}"
+                : "實際送出篩選詞：0 條（只按底材搜尋，未篩詞綴）");
+            if (filter.HasMissing)
+                sb.AppendLine($"⚠ 部分未篩選（{filter.MissingNames.Count} 條無已核實官方 stat ID，成品最平價可能偏低）：{string.Join("、", filter.MissingNames)}");
+            sb.AppendLine();
             if (result.Error.Length > 0) sb.AppendLine(result.Error);
             if (result.SearchUrl.Length > 0) sb.AppendLine("搜尋連結：" + result.SearchUrl + "\n");
             double? cheapestChaos = null;
@@ -1141,7 +1185,10 @@ internal sealed class MainForm : Form
             sb.AppendLine($"\n共 {result.Total} 件符合上架（顯示頭 {result.Listings.Count} 件）。");
             sb.AppendLine($"你嘅預期做裝成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（下限估計）");
             sb.AppendLine(Planner.CostDisclaimer);
-            _cheapestFinished = cheapestChaos; // 路線太貴判斷用，之後重算計劃會用
+            // v1.12 (F5): 更新成品價快取＋時間戳，並即時重繪右邊路線卡同每步停手檢查
+            _cheapestFinished = cheapestChaos;
+            _cheapestFinishedAt = cheapestChaos is not null ? DateTimeOffset.Now : null;
+            RenderPlanFlow(plan);
             string verdict = Planner.CompareVerdict(plan.TotalExpectedChaos, cheapestChaos);
             sb.AppendLine(verdict);
             _output.Text = sb.ToString();
@@ -1159,9 +1206,11 @@ internal sealed class MainForm : Form
             }
             else if (cheapestChaos is not null)
             {
-                ShowBanner("✓ 做裝預期成本低過成品最平價，可以考慮自己做。", isError: false);
+                ShowBanner(filter.HasMissing
+                    ? "✓ 預期成本低過成品最平價（⚠ 部分詞未篩選，買前自行確認成品詞綴）。"
+                    : "✓ 做裝預期成本低過成品最平價，可以考慮自己做。", isError: false);
             }
-            SetStatus(result.Error.Length > 0 ? "查價未完成，詳情睇右邊結果。" : $"查價完成：共 {result.Total} 件成品。", warn: result.Error.Length > 0);
+            SetStatus(result.Error.Length > 0 ? "查價未完成，詳情睇右邊結果。" : $"查價完成：共 {result.Total} 件成品（已更新每步停手檢查）。", warn: result.Error.Length > 0);
         }
         finally
         {
@@ -1175,11 +1224,12 @@ internal sealed class MainForm : Form
         btn.Enabled = false;
         var old = btn.Text;
         btn.Text = "處理緊…查緊材料價";
-        SetStatus("自動查緊材料價（貨幣/Omen/Essence/Bone）…");
+        SetStatus("自動查緊材料價（貨幣/Omen/Essence/Bone/Forgemarks）…");
         try
         {
             var r = await MaterialPrices.FetchAsync(_league.Text.Trim());
             if (r.Error.Length > 0) { SetStatus(r.Error, warn: true); _priceSource.Text = "材料價：" + r.Error; return; }
+            _autoPrices = new Dictionary<string, double>(r.ChaosByMaterial);
             void Set(string key, string materialId)
             {
                 if (_prices.TryGetValue(key, out var tb) && r.ChaosByMaterial.TryGetValue(materialId, out var v))
@@ -1194,10 +1244,21 @@ internal sealed class MainForm : Form
             Set("omenHomo", "omen-homogenising"); Set("omenNecro", "omen-necromancy");
             Set("omenEchoes", "omen-echoes"); Set("omenLight", "omen-light"); Set("omenErasure", "omen-erasure");
             Set("perfectEssence", "perfect-essence"); Set("fracturing", "fracturing");
+            // v1.12 (F1): 填入代表格（依當前裝備部位或預設防具/武器），各部位實際價同時由 _autoPrices 供應
+            string ck = _session?.ClassKey ?? "";
+            string fmGreaterId = ck == "two_hand_swords" ? "forgemark-sanguine-iron"
+                : ck is "rings" or "amulets" ? "forgemark-auric-gold" : "forgemark-incurable-hide";
+            string fmPerfectId = ck == "two_hand_swords" ? "forgemark-sovereign-iron"
+                : ck is "rings" or "amulets" ? "forgemark-eternal-gold" : "forgemark-undying-hide";
+            string boneAncId = ck == "two_hand_swords" ? "bone-ancient-jawbone"
+                : ck is "belts" or "rings" or "amulets" ? "bone-ancient-collarbone" : "bone-ancient-rib";
+            Set("forgemarkGreater", fmGreaterId);
+            Set("forgemarkPerfect", fmPerfectId);
+            Set("boneAncient", boneAncId);
             if (_prices.TryGetValue("divineInChaos", out var d)) d.Text = r.DivineInChaos.ToString("0.##");
             if (_prices.TryGetValue("exaltedInChaos", out var e)) e.Text = r.ExaltedInChaos.ToString("0.####");
             _priceSource.Text = $"材料價：自動查於 {r.FetchedAt:HH:mm}，chaos 等值。{MaterialPrices.PriceSourceNote}";
-            SetStatus($"材料價已自動填入（{r.ChaosByMaterial.Count} 種，{r.FetchedAt:HH:mm} 查）。");
+            SetStatus($"材料價已自動填入（{r.ChaosByMaterial.Count} 種，含 Forgemarks/Bone 各階，{r.FetchedAt:HH:mm} 查）。");
         }
         finally { btn.Enabled = true; btn.Text = old; }
     }
@@ -1318,8 +1379,32 @@ internal sealed class MainForm : Form
                 _planFlow.Controls.Add(rc);
             }
         }
+        // v1.12 (P1-B): ilvl>64 策略警告卡（重鑄／骨檔次跳升＋鎖 64 失去嘅高 Tier）
+        if (_session is not null)
+        {
+            var focusFams = _session.RemainingTargets.Select(t => t.Mod.Family).Where(f => f.Length > 0).ToList();
+            if (AffixDb.Ilvl64StrategyWarning(_session.ClassKey, _session.ItemLevel, Prices(), focusFams) is { } ilvlCardText)
+            {
+                bool isWarn = _session.ItemLevel is > 64;
+                var warnCard = new GoldPanel
+                {
+                    Width = cardW, AutoSize = true,
+                    BackColor = isWarn ? Theme.ErrorBg : Theme.SuccessBg,
+                    BorderColor = isWarn ? Theme.Warning : Theme.Success, TopAccent = true,
+                    Margin = new Padding(4), Padding = new Padding(10),
+                };
+                warnCard.Controls.Add(new Label
+                {
+                    Text = ilvlCardText, Font = Theme.Caption,
+                    ForeColor = isWarn ? Theme.Warning : Theme.Success,
+                    AutoSize = true, MaximumSize = new Size(cardW - (int)(20 * scale), 0),
+                });
+                _planFlow.Controls.Add(warnCard);
+            }
+        }
         var currentStep = plan.Steps.FirstOrDefault(st => !st.Optional);
         int n = 1;
+        double remainingFromHere = plan.TotalExpectedChaos;
         foreach (var step in plan.Steps)
         {
             // 成功箭嘴：✓ + 箭嘴 + 文字，唔只靠顏色
@@ -1331,7 +1416,7 @@ internal sealed class MainForm : Form
                     Margin = new Padding(2, 56, 2, 0),
                 });
 
-            // 每步一欄：主卡 → 向下分叉（✗ 失敗）→ 失敗分支卡（圖像化，v1.8）
+            // 每步一欄：停手檢查（v1.12 P1-E）→ 主卡 → 向下分叉（✗ 失敗）→ 失敗分支卡（圖像化，v1.8）
             var unit = new TableLayoutPanel
             {
                 ColumnCount = 1, AutoSize = true, Margin = new Padding(4),
@@ -1339,12 +1424,34 @@ internal sealed class MainForm : Form
             };
             unit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW));
 
+            StepCheckpoint? cp = null;
+            if (!step.Optional)
+            {
+                cp = Planner.EvaluateStepCheckpoint(step.ExpectedCostChaos, remainingFromHere, _cheapestFinished, _cheapestFinishedAt);
+                remainingFromHere = Math.Max(0, remainingFromHere - step.ExpectedCostChaos);
+                var cpBar = new GoldPanel
+                {
+                    Width = cardW, AutoSize = true,
+                    BackColor = cp.ShouldStop ? Theme.ErrorBg : (cp.HasFinishedPrice ? Theme.SuccessBg : Theme.Raised),
+                    BorderColor = cp.ShouldStop ? Theme.Error : (cp.HasFinishedPrice ? Theme.Success : Theme.Border),
+                    Margin = new Padding(0, 0, 0, 4), Padding = new Padding(8, 6, 8, 6),
+                };
+                cpBar.Controls.Add(new Label
+                {
+                    Text = cp.Summary, Font = Theme.Caption,
+                    ForeColor = cp.ShouldStop ? Theme.Error : (cp.HasFinishedPrice ? Theme.Success : Theme.TextSecondary),
+                    AutoSize = true, MaximumSize = new Size(cardW - (int)(16 * scale), 0),
+                });
+                unit.Controls.Add(cpBar);
+            }
+
             var card = new GoldPanel
             {
                 Width = cardW, Height = (int)(228 * scale),
                 BackColor = Theme.Raised, Margin = new Padding(0),
                 Padding = new Padding(10), TopAccent = !step.Optional,
-                BorderColor = ReferenceEquals(step, currentStep) ? Theme.Success
+                BorderColor = cp is { ShouldStop: true } ? Theme.Error
+                    : ReferenceEquals(step, currentStep) ? Theme.Success
                     : step.Optional ? Theme.Border : Theme.Accent,
             };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Theme.Raised };

@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.11.3",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.11.3/PoE2CraftAdvisor-Windows-x64-v1.11.3.zip",
-  "sha256": "8322ff9045f48a32e377b595cc68dfc6b98716f502e306f2780ed7cff40ee7e1",
-  "notes": "v1.11.3 按 AG 覆核修 ConfigureSplit clamp 上限漏減 SplitterWidth（width-p2 改 avail-p2），避免窄闊度時 SplitterDistance 超出合法範圍；註解同步修正。連 v1.11.2 啟動 crash 修復。",
+  "version": "1.12.0",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.12.0/PoE2CraftAdvisor-Windows-x64-v1.12.0.zip",
+  "sha256": "",
+  "notes": "v1.12.0（任務 0004 P0+P1）：F4 接入 AffixDb 目標 TradeStatId 並明列實際送出／漏篩詞；F5 貼新裝清成品價快取並於查價後重繪流程圖；F1 排除 Implicit 誤計、補齊 Forgemarks／Gnawed／Ancient／Cranium／Dextral Omen 即時查價與部位分開對應；P1-E 每步快取成品價停手檢查（含查價時間戳）；P1-B ilvl>64 重鑄／骨檔次跳升警告與失去嘅高 Tier（65–82）清單。",
   "date": "2026-12-29"
 }
