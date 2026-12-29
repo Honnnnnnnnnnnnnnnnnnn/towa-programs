@@ -60,6 +60,17 @@ internal sealed class MainForm : Form
     private readonly Panel _banner = new() { Visible = false };
     private readonly Label _bannerText = new() { AutoSize = false, Dock = DockStyle.Fill };
     private ItemInfo? _item;
+    private readonly FlowLayoutPanel _planFlow = new()
+    {
+        Dock = DockStyle.Fill, AutoScroll = true, WrapContents = true,
+        BackColor = Theme.Card, Padding = new Padding(12), Visible = false,
+    };
+    private readonly Label _priceSource = new()
+    {
+        Text = "材料價：未自動查（可手動填，或撳「自動查材料價」）",
+        AutoSize = true, Font = Theme.Caption, ForeColor = Theme.TextSecondary,
+        Margin = new Padding(0, 4, 0, 8),
+    };
     private readonly Button _updateBtn = new();
     private UpdateManifest? _pendingUpdate;
     private string? _stagedBat;
@@ -68,7 +79,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.2";
+        Text = "PoE2 做裝顧問 v1.3";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -124,7 +135,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.2｜一步一步計劃 · 失敗分支 · 成品比價（instant buyout）",
+            Text = "v1.3｜詞綴按類型/ilvl 篩選 · 圖示流程計劃 · 材料自動查價比成品",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -274,13 +285,13 @@ internal sealed class MainForm : Form
         stack.Controls.Add(card2);
 
         // ③ 目標詞綴
-        var (card3, body3) = Card("③ 揀目標詞綴", "機率 % 係估計值，可以改；官方冇公開真實權重，唔好當準確概率。件裝已有嘅目標會自動跳過。");
+        var (card3, body3) = Card("③ 揀目標詞綴", "解析裝備後，只顯示該類型 + ilvl 可以 roll 嘅詞綴同最高可達 T 階（數據：poe2db.tw）。機率按 poe2db 權重計（冇權重數據嘅會標估計），可以改。件裝已有嘅詞會標「已有」。");
         StyleTargetsGrid();
         body3.Controls.Add(_targets);
         stack.Controls.Add(card3);
 
         // ④ 貨幣價格
-        var (card4, body4) = Card("④ 貨幣價格（chaos 等值）", "自己查完市價填；唔填就計唔到成本，程式唔會亂作匯率。");
+        var (card4, body4) = Card("④ 材料價格（自動查，chaos 等值）", "撳「自動查材料價」即刻查貨幣/Omen/Essence 價填入，唔使自己輸入；查完想改就直接改格仔（手動覆寫）。");
         var prow = Row();
         PriceBox("exalted", "崇高石", prow); PriceBox("omenSin", "Sinistral Omen", prow);
         PriceBox("omenDex", "Dextral Omen", prow); PriceBox("annul", "無效石", prow);
@@ -290,6 +301,10 @@ internal sealed class MainForm : Form
         PriceBox("divineInChaos", "1 Divine = ? chaos", prow);
         PriceBox("exaltedInChaos", "1 Exalted = ? chaos", prow);
         body4.Controls.Add(prow);
+        var autoPriceBtn = Btn("自動查材料價", primary: true);
+        autoPriceBtn.Click += async (_, _) => await FetchMaterialPricesAsync(autoPriceBtn);
+        body4.Controls.Add(autoPriceBtn);
+        body4.Controls.Add(_priceSource);
         stack.Controls.Add(card4);
 
         // 動作列：一個 primary（產生計劃），其餘 secondary
@@ -301,11 +316,19 @@ internal sealed class MainForm : Form
         simBtn.Click += (_, _) => ShowSimulation();
         var tradeBtn = Btn("查成品價並對比");
         tradeBtn.Click += async (_, _) => await CheckFinishedAsync(tradeBtn);
+        var autoBtn = Btn("一鍵：自動查價＋計劃＋成品對比", primary: true);
+        autoBtn.Click += async (_, _) =>
+        {
+            await FetchMaterialPricesAsync(autoBtn);
+            ShowPlan();
+            await CheckFinishedAsync(autoBtn);
+        };
+        row3.Controls.Add(autoBtn);
         row3.Controls.Add(planBtn);
         row3.Controls.Add(simBtn);
         row3.Controls.Add(tradeBtn);
         body5.Controls.Add(row3);
-        body5.Controls.Add(Lbl("成品只查 instant buyout；預期成本貴過成品會出紅色警告叫你直接買。", secondary: true));
+        body5.Controls.Add(Lbl("一鍵會自動查材料價、計總成本、查成品（instant buyout）對比；貴過成品出紅色警告列成品俾你。", secondary: true));
         stack.Controls.Add(card5);
     }
 
@@ -340,12 +363,12 @@ internal sealed class MainForm : Form
             SelectionForeColor = Theme.Text,
         };
         _targets.GridColor = Theme.Border;
-        _targets.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "要", Width = 48 });
-        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "詞綴", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, ReadOnly = true });
-        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "邊", Width = 72, ReadOnly = true });
-        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "估計機率 %", Width = 112 });
-        foreach (var t in Catalog.Targets)
-            _targets.Rows.Add(false, t.Name, t.Side == "Prefix" ? "前綴" : "後綴", t.DefaultProbPct.ToString("0.#"));
+        _targets.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "要", Width = 44 });
+        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "詞綴（最高可達階數值）", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, ReadOnly = true });
+        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "T階", Width = 96, ReadOnly = true });
+        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "邊", Width = 56, ReadOnly = true });
+        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "機率 %", Width = 88 });
+        FillLegacyTargets();
     }
 
     private void PriceBox(string key, string label, FlowLayoutPanel parent)
@@ -375,6 +398,7 @@ internal sealed class MainForm : Form
         };
         wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 330));
         wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         panel.Controls.Add(wrap);
 
@@ -398,7 +422,8 @@ internal sealed class MainForm : Form
         _output.ForeColor = Theme.Text;
         _output.Font = Theme.Body;
         _output.BorderStyle = BorderStyle.None;
-        wrap.Controls.Add(_output, 0, 2);
+        wrap.Controls.Add(_planFlow, 0, 2);
+        wrap.Controls.Add(_output, 0, 3);
     }
 
     private void SetStatus(string text, bool warn = false)
@@ -425,14 +450,13 @@ internal sealed class MainForm : Form
             "點用\n\n" +
             "1. 貼上裝備文字解析（或由剪貼簿貼上）\n" +
             "2. 揀目標詞綴\n" +
-            "3. 填貨幣價格（chaos 等值）\n" +
-            "4. 撳「產生一步一步計劃」\n\n" +
+            "3. 撳「一鍵：自動查價＋計劃＋成品對比」（材料價自動查，唔使輸入）\n\n" +
             "計劃會一步一步講：下一步用咩、估計機率、預期成本、出唔到點救。\n" +
             "「查成品價並對比」會查官方交易 instant buyout 成品，預期成本貴過成品會出紅色警告叫你直接買。\n\n" +
             "限制（老實講）：\n" +
             "• 機率係估計值，唔係官方權重（官方冇公開完整權重），可以自己改。\n" +
-            "• 詞綴池覆蓋常見目標詞，唔係全底材全詞綴數據庫。\n" +
-            "• 貨幣價格要自己填 chaos 等值，程式唔作匯率。\n" +
+            "• 詞綴數據來自 poe2db.tw（2026-12-29）：手套/頭/身/鞋/腰帶/戒指/項鍊/雙手劍/珠寶，按類型+ilvl 篩選。\n" +
+            "• 材料價自動查（poe.ninja Currency Exchange 數據）；成品用官方交易 instant buyout。查唔到會講明，可手動填。\n" +
             "• 成品搜尋用底材名 + 已知詞綴 ID 篩選，部分詞綴未有 ID 會漏篩，結果僅供參考。";
     }
 
@@ -465,28 +489,65 @@ internal sealed class MainForm : Form
         sb.AppendLine();
         foreach (var m in _item.Mods)
             sb.AppendLine($"[{m.Kind}{(m.Tier is null ? "" : $" T{m.Tier}")}] {m.Text}");
-        sb.AppendLine("\n下一步：揀目標詞綴，填貨幣價格，撳「產生一步一步計劃」。");
+        sb.AppendLine("\n" + RefreshTargets(_item));
+        sb.AppendLine("下一步：揀目標詞綴，撳「一鍵：自動查價＋計劃＋成品對比」。");
         _output.Text = sb.ToString();
         if (_item.Corrupted) ShowBanner("⚠ 件裝已汙染，唔可以再改詞綴。", isError: true);
         else HideBanner();
         SetStatus($"已解析 {_item.Name}：前綴空 {Math.Max(0, maxP - _item.PrefixCount)}、後綴空 {Math.Max(0, maxS - _item.SuffixCount)}。");
     }
 
-    private List<(TargetMod, double)> SelectedTargets()
+    private List<(CraftTarget, double)> SelectedTargets()
     {
-        var list = new List<(TargetMod, double)>();
-        for (int i = 0; i < _targets.Rows.Count; i++)
+        var list = new List<(CraftTarget, double)>();
+        foreach (DataGridViewRow row in _targets.Rows)
         {
-            var row = _targets.Rows[i];
-            if (row.Cells[0].Value is true)
+            if (row.Cells[0].Value is true && row.Tag is CraftTarget mod)
             {
-                double prob = double.TryParse(row.Cells[3].Value?.ToString(), out var v) ? v : Catalog.Targets[i].DefaultProbPct;
-                var mod = Catalog.Targets[i];
-                if (_item is not null && Catalog.ItemHas(_item, mod)) continue; // already has it
+                double prob = double.TryParse(row.Cells[4].Value?.ToString(), out var v) ? v : 5;
                 list.Add((mod, prob));
             }
         }
         return list;
+    }
+
+    private void FillLegacyTargets()
+    {
+        _targets.Rows.Clear();
+        foreach (var t in Catalog.Targets)
+        {
+            int i = _targets.Rows.Add(false, t.Name, "—", t.Side == "Prefix" ? "前綴" : "後綴", t.DefaultProbPct.ToString("0.#"));
+            _targets.Rows[i].Tag = CraftTarget.From(t);
+        }
+    }
+
+    /// <summary>解析後：目標清單只留該裝備類型 + ilvl 可 roll 嘅詞綴，顯示最高可達 T 階。</summary>
+    private string RefreshTargets(ItemInfo item)
+    {
+        string? key = AffixDb.ClassKeyFor(item);
+        if (key is null || item.ItemLevel is null)
+        {
+            FillLegacyTargets();
+            return key is null
+                ? "（呢種類型未有詞綴數據覆蓋，目標清單用通用表；覆蓋：手套/頭/身/鞋/腰帶/戒指/項鍊/雙手劍/珠寶）"
+                : "（冇 ilvl，目標清單用通用表；用 Ctrl+Alt+C 進階複製會有 ilvl）";
+        }
+        var options = AffixDb.OptionsFor(key, item.ItemLevel.Value, item);
+        if (options.Count == 0) { FillLegacyTargets(); return "（詞綴數據載入失敗，目標清單用通用表）"; }
+        _targets.Rows.Clear();
+        foreach (var o in options)
+        {
+            string name = o.DisplayText + (o.AlreadyOnItem ? "（已有）" : "");
+            string prob = o.ProbPct is null ? "5" : o.ProbPct.Value.ToString("0.##");
+            int i = _targets.Rows.Add(false, name, o.TierLabel, o.Family.Side == "Prefix" ? "前綴" : "後綴", prob);
+            _targets.Rows[i].Tag = new CraftTarget(
+                o.DisplayText, o.Family.Side, "",
+                o.ProbPct is null ? "poe2db 冇呢類權重數據，機率係估計值可改" : $"poe2db 權重機率；可達 {o.ReachableTiers} 階，最高 {o.TierLabel}");
+            if (o.AlreadyOnItem)
+                _targets.Rows[i].DefaultCellStyle.ForeColor = Theme.TextSecondary;
+        }
+        var cls = AffixDb.Classes[key];
+        return $"目標清單已按 {cls.NameTw}（{key}）ilvl {item.ItemLevel} 篩選：{options.Count} 條可 roll 詞綴（數據 poe2db.tw）。";
     }
 
     private CurrencyPrices Prices()
@@ -531,6 +592,7 @@ internal sealed class MainForm : Form
         sb.AppendLine($"總預期成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（期望值，運氣差可以貴好多）");
         sb.AppendLine("撳「查成品價並對比」對比市場成品，貴過成品就唔好做。");
         _output.Text = sb.ToString();
+        RenderPlanFlow(plan);
         SetStatus($"計劃已產生：{plan.Steps.Count} 步，總預期成本約 {plan.TotalExpectedChaos:0.#} chaos 等值。");
     }
 
@@ -615,6 +677,129 @@ internal sealed class MainForm : Form
             tradeBtn.Enabled = true;
             tradeBtn.Text = oldText;
         }
+    }
+
+    private async Task FetchMaterialPricesAsync(Button btn)
+    {
+        btn.Enabled = false;
+        var old = btn.Text;
+        btn.Text = "處理緊…查緊材料價";
+        SetStatus("自動查緊材料價（貨幣/Omen/Essence）…");
+        try
+        {
+            var r = await MaterialPrices.FetchAsync(_league.Text.Trim());
+            if (r.Error.Length > 0) { SetStatus(r.Error, warn: true); _priceSource.Text = "材料價：" + r.Error; return; }
+            void Set(string key, string materialId)
+            {
+                if (_prices.TryGetValue(key, out var tb) && r.ChaosByMaterial.TryGetValue(materialId, out var v))
+                    tb.Text = v.ToString("0.###");
+            }
+            Set("trans", "transmutation"); Set("aug", "augmentation"); Set("regal", "regal");
+            Set("exalted", "exalted"); Set("annul", "annulment"); Set("divine", "divine");
+            Set("omenSin", "omen-sinistral"); Set("omenDex", "omen-dextral");
+            Set("whittling", "omen-whittling"); Set("essence", "essence");
+            if (_prices.TryGetValue("divineInChaos", out var d)) d.Text = r.DivineInChaos.ToString("0.##");
+            if (_prices.TryGetValue("exaltedInChaos", out var e)) e.Text = r.ExaltedInChaos.ToString("0.####");
+            _priceSource.Text = $"材料價：自動查於 {r.FetchedAt:HH:mm}（poe.ninja Currency Exchange 數據，chaos 等值；格仔可手動覆寫）";
+            SetStatus($"材料價已自動填入（{r.ChaosByMaterial.Count} 種，{r.FetchedAt:HH:mm} 查）。");
+        }
+        finally { btn.Enabled = true; btn.Text = old; }
+    }
+
+    // ---------- 計劃流程圖：材料圖示卡 + 箭嘴 ----------
+    private static readonly Dictionary<string, (Color color, string glyph, string label)> MaterialIcons = new()
+    {
+        ["transmutation"] = (Color.FromArgb(0x7B, 0xD8, 0x8F), "蛻", "蛻變石"),
+        ["augmentation"] = (Color.FromArgb(0x8F, 0xC8, 0xFF), "增", "增幅石"),
+        ["regal"] = (Color.FromArgb(0xFF, 0xD1, 0x66), "富", "富豪石"),
+        ["exalted"] = (Color.FromArgb(0xFF, 0xC1, 0x07), "崇", "崇高石"),
+        ["chaos"] = (Color.FromArgb(0xC9, 0x8F, 0xFF), "混", "混沌石"),
+        ["annulment"] = (Color.FromArgb(0xFF, 0x8F, 0x8F), "無", "無效石"),
+        ["divine"] = (Color.FromArgb(0xFF, 0xE8, 0x8F), "神", "神聖石"),
+        ["omen-sinistral"] = (Color.FromArgb(0xFF, 0x9E, 0x57), "左", "Sinistral Omen"),
+        ["omen-dextral"] = (Color.FromArgb(0x57, 0xC8, 0xFF), "右", "Dextral Omen"),
+        ["omen-whittling"] = (Color.FromArgb(0xB8, 0xFF, 0x8F), "削", "Whittling Omen"),
+        ["essence"] = (Color.FromArgb(0x8F, 0xFF, 0xE0), "精", "Essence"),
+        ["desecrated"] = (Color.FromArgb(0x9E, 0x8F, 0xFF), "褻", "褻瀆 Bone"),
+        ["fracturing"] = (Color.FromArgb(0xFF, 0x8F, 0xD1), "裂", "破裂石"),
+    };
+
+    /// <summary>自繪材料圖示（色珠 + 字），唔用遊戲美術資產。按 DPI 縮放。</summary>
+    private Bitmap DrawMaterialIcon(string materialId, int size)
+    {
+        var (color, glyph, _) = MaterialIcons.TryGetValue(materialId, out var m)
+            ? m : (Theme.Border, "?", materialId);
+        var bmp = new Bitmap(size, size);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+            new Rectangle(0, 0, size, size), ControlPaint.Light(color), ControlPaint.Dark(color), 45f);
+        g.FillEllipse(brush, 2, 2, size - 4, size - 4);
+        using var pen = new Pen(Theme.Border, 2);
+        g.DrawEllipse(pen, 2, 2, size - 4, size - 4);
+        using var font = new Font(Theme.FontName, size * 0.42f, FontStyle.Bold, GraphicsUnit.Pixel);
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(glyph, font, Brushes.Black, new RectangleF(0, 0, size, size), sf);
+        return bmp;
+    }
+
+    private void RenderPlanFlow(PlanResult plan)
+    {
+        _planFlow.SuspendLayout();
+        _planFlow.Controls.Clear();
+        float scale = DeviceDpi / 96f;
+        int iconSize = (int)(52 * scale);
+        int n = 1;
+        foreach (var step in plan.Steps)
+        {
+            if (n > 1)
+                _planFlow.Controls.Add(new Label
+                {
+                    Text = "➜", Font = new Font(Theme.FontName, 20f, FontStyle.Bold),
+                    ForeColor = Theme.Accent, AutoSize = true,
+                    Margin = new Padding(2, 28, 2, 0),
+                });
+            var card = new Panel
+            {
+                Width = (int)(230 * scale), Height = (int)(150 * scale),
+                BackColor = Theme.Raised, Margin = new Padding(4),
+                Padding = new Padding(10),
+            };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.Raised };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, iconSize + 4));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var pic = new PictureBox
+            {
+                Image = DrawMaterialIcon(step.MaterialId, iconSize),
+                SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill,
+            };
+            layout.Controls.Add(pic, 0, 0);
+            layout.Controls.Add(new Label
+            {
+                Text = $"{n}. {(step.Optional ? "（可選）" : "")}{step.Title}",
+                Font = Theme.Caption, ForeColor = Theme.Text, Dock = DockStyle.Fill,
+            }, 0, 1);
+            string meta = (step.ProbPct is null ? "" : $"機率 {step.ProbPct:0.#}%｜") +
+                (step.ExpectedAttempts > 1.05 ? $"平均 {step.ExpectedAttempts:0.#} 次｜" : "") +
+                (step.ExpectedCostChaos > 0 ? $"約 {step.ExpectedCostChaos:0.#} chaos" : "");
+            layout.Controls.Add(new Label
+            {
+                Text = meta, Font = Theme.Caption, ForeColor = Theme.Warning, Dock = DockStyle.Fill,
+            }, 0, 2);
+            layout.Controls.Add(new Label
+            {
+                Text = "↳ 出唔到：" + step.FailBranch,
+                Font = Theme.Caption, ForeColor = Theme.TextSecondary, Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+            }, 0, 3);
+            card.Controls.Add(layout);
+            _planFlow.Controls.Add(card);
+            n++;
+        }
+        _planFlow.Visible = plan.Steps.Count > 0;
+        _planFlow.ResumeLayout();
     }
 
     private async void OnUpdateClick(object? sender, EventArgs e)

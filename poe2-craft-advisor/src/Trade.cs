@@ -18,7 +18,7 @@ internal static class TradeChecker
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     static TradeChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.0 (personal price check)");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.3 (personal price check)");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 
@@ -104,4 +104,101 @@ internal static class TradeChecker
     };
 
     private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+}
+
+// ---------- Auto material prices ----------
+// Currency orbs/omens trade via in-game Currency Exchange, not merchant-tab
+// instant buyout (official trade2 securable search returns 0 for orbs, verified
+// 2026-12-29; exchange endpoint requires auth). poe.ninja exchange overview is
+// built from GGG's public Currency Exchange data, so material prices come from
+// there (3 GETs: Currency/Ritual/Essences), labelled with source + time in UI.
+// Finished items still use official trade2 instant buyout (securable) above.
+internal sealed class MaterialPriceResult
+{
+    public Dictionary<string, double> ChaosByMaterial = new(); // material id -> chaos each
+    public double DivineInChaos, ExaltedInChaos;
+    public string Error = "";
+    public DateTimeOffset FetchedAt;
+}
+
+internal static class MaterialPrices
+{
+    // material id -> (poe.ninja category, poe.ninja line id)
+    public static readonly (string Id, string Category, string NinjaId)[] Map =
+    {
+        ("transmutation", "Currency", "transmute"),
+        ("augmentation", "Currency", "aug"),
+        ("regal", "Currency", "regal"),
+        ("exalted", "Currency", "exalted"),
+        ("greater-exalted", "Currency", "greater-exalted-orb"),
+        ("chaos", "Currency", "chaos"),
+        ("annulment", "Currency", "annul"),
+        ("divine", "Currency", "divine"),
+        ("omen-sinistral", "Ritual", "omen-of-sinistral-exaltation"),
+        ("omen-dextral", "Ritual", "omen-of-dextral-exaltation"),
+        ("omen-whittling", "Ritual", "omen-of-whittling"),
+        ("essence", "Essences", "greater-essence-of-the-body"),
+    };
+
+    /// <summary>Pure aggregation: poe.ninja primaryValue is in divine; convert with chaos-per-divine rate.</summary>
+    public static Dictionary<string, double> ToChaosMap(
+        IEnumerable<(string ninjaId, double primaryValueDivine)> lines, double chaosPerDivine)
+    {
+        var map = new Dictionary<string, double>();
+        if (chaosPerDivine <= 0) return map;
+        var byId = lines.ToDictionary(l => l.ninjaId, l => l.primaryValueDivine);
+        foreach (var (id, _, ninjaId) in Map)
+            if (byId.TryGetValue(ninjaId, out var v) && v > 0)
+                map[id] = v * chaosPerDivine;
+        return map;
+    }
+
+    public static async Task<MaterialPriceResult> FetchAsync(string league)
+    {
+        var result = new MaterialPriceResult { FetchedAt = DateTimeOffset.Now };
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.3 (personal price check)");
+        var allLines = new List<(string, double)>();
+        double chaosPerDivine = 0;
+        try
+        {
+            foreach (string category in new[] { "Currency", "Ritual", "Essences" })
+            {
+                string url = "https://poe.ninja/poe2/api/economy/exchange/current/overview" +
+                    $"?league={Uri.EscapeDataString(league)}&type={category}";
+                using var resp = await http.GetAsync(url);
+                if ((int)resp.StatusCode == 429)
+                { result.Error = "材料價查詢被限流（429），停一停，隔陣再查；手動填價照用。"; return result; }
+                if (!resp.IsSuccessStatusCode)
+                { result.Error = $"材料價查詢失敗 HTTP {(int)resp.StatusCode}（{category}）；手動填價照用。"; return result; }
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                var root = doc.RootElement;
+                if (root.TryGetProperty("core", out var core) &&
+                    core.TryGetProperty("rates", out var rates) &&
+                    rates.TryGetProperty("chaos", out var cr))
+                    chaosPerDivine = cr.GetDouble();
+                if (root.TryGetProperty("lines", out var lines))
+                    foreach (var line in lines.EnumerateArray())
+                    {
+                        string id = line.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+                        double v = line.TryGetProperty("primaryValue", out var pv) ? pv.GetDouble() : 0;
+                        if (id.Length > 0 && v > 0) allLines.Add((id, v));
+                    }
+                await Task.Delay(400);
+            }
+        }
+        catch (Exception ex)
+        {
+            result.Error = $"材料價查詢出錯：{ex.Message}；手動填價照用。";
+            return result;
+        }
+        if (chaosPerDivine <= 0)
+        { result.Error = "材料價數據唔完整（冇 chaos 匯率）；手動填價照用。"; return result; }
+        result.ChaosByMaterial = ToChaosMap(allLines, chaosPerDivine);
+        result.DivineInChaos = chaosPerDivine;
+        if (result.ChaosByMaterial.TryGetValue("exalted", out var exVal)) result.ExaltedInChaos = exVal;
+        if (result.ChaosByMaterial.Count == 0)
+            result.Error = "查唔到材料價（聯盟名可能唔啱）；手動填價照用。";
+        return result;
+    }
 }

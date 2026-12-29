@@ -64,10 +64,10 @@ Check("tc tier", tcItem.Mods[0].Tier == 3);
 
 // 3. Planner: rare, 2 open prefix, target life+armour prefix
 var prices = new CurrencyPrices { Exalted = 10, OmenSinistral = 5, OmenDextral = 5, Annulment = 30, OmenWhittling = 20, Divine = 100 };
-var targets = new List<(TargetMod, double)>
+var targets = new List<(CraftTarget, double)>
 {
-    (Catalog.Targets.First(t => t.Name.Contains("最大生命")), 10),
-    (Catalog.Targets.First(t => t.Name.Contains("電抗")), 10),
+    (CraftTarget.From(Catalog.Targets.First(t => t.Name.Contains("最大生命"))), 10),
+    (CraftTarget.From(Catalog.Targets.First(t => t.Name.Contains("電抗"))), 10),
 };
 var plan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3 }, targets, prices);
 Check("plan steps >=3", plan.Steps.Count >= 3);
@@ -79,7 +79,7 @@ Check("fail branches present", plan.Steps.All(s => s.FailBranch.Length > 0));
 
 // 4. Full prefix -> annul step
 var plan2 = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 5 },
-    new List<(TargetMod, double)> { (Catalog.Targets[0], 10) }, prices);
+    new List<(CraftTarget, double)> { (CraftTarget.From(Catalog.Targets[0]), 10) }, prices);
 Check("annul step when full", plan2.Steps.Any(s => s.Title.Contains("騰位")));
 
 // 5. Normal -> transmutation first
@@ -92,7 +92,7 @@ Check("corrupted warning", plan4.Warnings.Any(w => w.Contains("汙染")));
 
 // 7. Simulation sanity: p=10%, per attempt 15 -> mean ~150
 var (median, p90, mean) = Planner.SimulateCost(
-    new List<(TargetMod, double)> { (Catalog.Targets[0], 10) }, prices);
+    new List<(CraftTarget, double)> { (CraftTarget.From(Catalog.Targets[0]), 10) }, prices);
 Check("sim mean ~150", mean is > 130 and < 170);
 Check("sim p90 > median", p90 > median);
 
@@ -147,10 +147,10 @@ var tcFlat = ItemParser.Parse("物品類別: 手套\n稀有度: 稀有\n測試\n
 Check("tc flat phys detected", Catalog.ItemHas(tcFlat, Catalog.Targets.First(t => t.Name.Contains("Flat 物理"))));
 Check("tc %armour detected", Catalog.ItemHas(tcFlat, Catalog.Targets.First(t => t.Name.Contains("% 護甲"))));
 // Plan for gloves: life + flat phys into 2 open prefixes, Sinistral only
-var gTargets = new List<(TargetMod, double)>
+var gTargets = new List<(CraftTarget, double)>
 {
-    (Catalog.Targets[0], 14),
-    (Catalog.Targets.First(t => t.Name.Contains("Flat 物理")), 12),
+    (CraftTarget.From(Catalog.Targets[0]), 14),
+    (CraftTarget.From(Catalog.Targets.First(t => t.Name.Contains("Flat 物理"))), 12),
 };
 var gPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 0, TotalMods = 4 }, gTargets, prices);
 Check("gloves plan no annul needed", !gPlan.Steps.Any(s => s.Title.Contains("騰位")));
@@ -174,6 +174,38 @@ Check("sha256 verify ok", UpdateLogic.VerifySha256(data, UpdateLogic.Sha256Hex(d
 Check("sha256 verify uppercase ok", UpdateLogic.VerifySha256(data, UpdateLogic.Sha256Hex(data).ToUpperInvariant()));
 Check("sha256 tampered rejected", !UpdateLogic.VerifySha256(data, new string('0', 64)));
 Check("sha256 empty rejected", !UpdateLogic.VerifySha256(data, ""));
+
+
+// --- v1.3: affix db filtering by type + ilvl (Lam gloves, ilvl 82) ---
+Check("affix db loaded", AffixDb.Classes.Count >= 30);
+var gloves82 = ItemParser.Parse(gloves.Replace("需求: 等級 54, 67 力量", "需求: 等級 54, 67 力量\n--------\n物品等級: 82"));
+Check("gloves ilvl parsed", gloves82.ItemLevel == 82);
+Check("gloves req str", gloves82.ReqStr == 67);
+Check("gloves class key", AffixDb.ClassKeyFor(gloves82) == "gloves_str");
+var opts = AffixDb.OptionsFor("gloves_str", 82, gloves82);
+Check("gloves options nonempty", opts.Count >= 20);
+Check("options only prefix/suffix", opts.All(o => o.Family.Gen is "prefix" or "suffix"));
+Check("best tier ilvl <= 82", opts.All(o => o.BestTier.Ilvl <= 82));
+Check("life family present", opts.Any(o => o.Family.Family.Contains("Life")));
+Check("prob from weights", opts.Any(o => o.ProbPct is > 0 and < 100));
+var optsLow = AffixDb.OptionsFor("gloves_str", 20, null);
+Check("low ilvl fewer tiers", optsLow.All(o => o.BestTier.Ilvl <= 20));
+Check("low ilvl best tier worse or equal",
+    optsLow.Where(o => opts.Any(x => x.Family.Family == o.Family.Family))
+           .All(o => o.BestTier.Tier >= opts.First(x => x.Family.Family == o.Family.Family).BestTier.Tier));
+Check("unknown class empty", AffixDb.OptionsFor("nope", 82, null).Count == 0);
+// plan steps carry material ids for icons
+Check("plan material ids", gPlan.Steps.Any(s2 => s2.MaterialId == "omen-sinistral"));
+// planner total includes base steps
+var pBase = new CurrencyPrices { Transmutation = 1, Augmentation = 2, Regal = 3, Exalted = 10, OmenSinistral = 5 };
+var planBase = Planner.Build(new CraftState { Rarity = "Normal", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 0 },
+    new List<(CraftTarget, double)> { (CraftTarget.From(Catalog.Targets[0]), 100) }, pBase);
+Check("total includes trans/aug/regal", Math.Abs(planBase.TotalExpectedChaos - (1 + 2 + 3 + 15)) < 0.01);
+// material price aggregation (pure)
+var chaosMap = MaterialPrices.ToChaosMap(new[] { ("exalted", 0.002714), ("omen-of-sinistral-exaltation", 0.06722), ("divine", 1.0) }, 19.43);
+Check("material exalted chaos", Math.Abs(chaosMap["exalted"] - 0.002714 * 19.43) < 0.0001);
+Check("material omen chaos", Math.Abs(chaosMap["omen-sinistral"] - 0.06722 * 19.43) < 0.001);
+Check("material bad rate empty", MaterialPrices.ToChaosMap(new[] { ("exalted", 1.0) }, 0).Count == 0);
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

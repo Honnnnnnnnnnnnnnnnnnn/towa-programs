@@ -12,6 +12,7 @@ internal sealed class ItemInfo
     public string Name = "";
     public string Base = "";
     public int? ItemLevel;
+    public int ReqStr, ReqDex, ReqInt;
     public List<ModLine> Mods = new();
     public bool Corrupted;
     public int PrefixCount => Mods.Count(m => m.Kind == "Prefix");
@@ -67,6 +68,7 @@ internal static class ItemParser
                 tier = m.Success ? int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value) : null;
                 continue;
             }
+            CaptureRequirements(item, line);
             if (IsPropertyOrMeta(line)) continue;
             if (item.Name.Length == 0 && pastHeader && nameLines.Count < 2
                 && !line.Contains(':') && !line.Contains('：') && item.Mods.Count == 0)
@@ -76,6 +78,24 @@ internal static class ItemParser
         }
         if (item.Name.Length == 0) AssignName(item, nameLines);
         return item;
+    }
+
+    private static void CaptureRequirements(ItemInfo item, string line)
+    {
+        // EN: "Str: 67" / "67 Str" ; TC: "需求: 等級 54, 67 力量"
+        foreach (var (re, set) in new (string, Action<int>)[]
+        {
+            (@"(\d+)\s*(?:Str|Strength|力量)", v => item.ReqStr = v),
+            (@"(?:Str|Strength)[:：]\s*(\d+)", v => item.ReqStr = v),
+            (@"(\d+)\s*(?:Dex|Dexterity|敏捷)", v => item.ReqDex = v),
+            (@"(?:Dex|Dexterity)[:：]\s*(\d+)", v => item.ReqDex = v),
+            (@"(\d+)\s*(?:Int|Intelligence|智慧)", v => item.ReqInt = v),
+            (@"(?:Int|Intelligence)[:：]\s*(\d+)", v => item.ReqInt = v),
+        })
+        {
+            var m = Regex.Match(line, re);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int v)) set(v);
+        }
     }
 
     private static void AssignName(ItemInfo item, List<string> nameLines)
@@ -151,7 +171,15 @@ internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 
     public double DivineInChaos, ExaltedInChaos; // for converting listing prices
 }
 
-internal sealed record PlanStep(string Title, string Detail, double? ProbPct, double ExpectedCostChaos, string FailBranch);
+internal sealed record CraftTarget(string Name, string Side, string TradeStatId, string Note)
+{
+    public static CraftTarget From(TargetMod t) => new(t.Name, t.Side, t.TradeStatId, t.Note);
+}
+
+// MaterialId: transmutation/augmentation/regal/exalted/chaos/annulment/divine/
+// omen-sinistral/omen-dextral/omen-whittling/essence/desecrated/fracturing ("" = none)
+internal sealed record PlanStep(string Title, string Detail, double? ProbPct, double ExpectedCostChaos, string FailBranch,
+    string MaterialId = "", bool Optional = false, double ExpectedAttempts = 1);
 
 internal sealed class PlanResult
 {
@@ -162,7 +190,7 @@ internal sealed class PlanResult
 
 internal static class Planner
 {
-    public static PlanResult Build(CraftState s, List<(TargetMod mod, double probPct)> targets, CurrencyPrices p)
+    public static PlanResult Build(CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p)
     {
         var r = new PlanResult();
         if (s.Corrupted)
@@ -179,7 +207,8 @@ internal static class Planner
             r.Steps.Add(new("第 1 步：蛻變石 Transmutation Orb",
                 "白色底材 → 魔法裝，隨機加 1 條詞綴。睇下出咩：係目標詞就繼續；唔係就用蛻變石重洗成本好低，唔好心軟。",
                 null, p.Transmutation,
-                "出唔到目標：再用蛻變石/換新底材重做，呢個階段成本最低，唔好用貴貨幣救。"));
+                "出唔到目標：再用蛻變石/換新底材重做，呢個階段成本最低，唔好用貴貨幣救。", "transmutation"));
+            r.TotalExpectedChaos += p.Transmutation;
             rarity = "Magic"; openP = Math.Max(0, openP); openS = Math.Max(0, openS);
         }
         if (rarity == "Magic")
@@ -187,11 +216,13 @@ internal static class Planner
             r.Steps.Add(new("下一步：增幅石 Augmentation Orb（魔法裝未滿 2 詞先用）",
                 "魔法裝加多 1 條詞綴（前綴或後綴隨機，邊邊有空位出邊邊）。",
                 null, p.Augmentation,
-                "出錯詞：魔法階段直接重洗（蛻變石）或換底材，唔好用無效石救魔法裝。"));
+                "出錯詞：魔法階段直接重洗（蛻變石）或換底材，唔好用無效石救魔法裝。", "augmentation"));
+            r.TotalExpectedChaos += p.Augmentation;
             r.Steps.Add(new("下一步：富豪石 Regal Orb（或 Essence 保底）",
                 "魔法 → 稀有，隨機加 1 條詞綴。Lesser/普通/Greater Essence 同樣係魔法→稀有但保證出指定詞綴（視乎種類/部位），想要嘅詞有對應 Essence 就優先考慮；Perfect Essence 係對稀有裝隨機移除一條再加特殊保證詞。",
                 null, p.Regal,
-                "Regal 出垃圾詞：仲有空位就繼續 Exalt 補；冇空位就考慮無效石/混沌石，或者賣走止蝕重做。"));
+                "Regal 出垃圾詞：仲有空位就繼續 Exalt 補；冇空位就考慮無效石/混沌石，或者賣走止蝕重做。", "regal"));
+            r.TotalExpectedChaos += p.Regal;
             rarity = "Rare";
         }
 
@@ -207,7 +238,7 @@ internal static class Planner
                 r.Steps.Add(new($"目標「{mod.Name}」：{(isPrefix ? "前綴" : "後綴")}已滿，要先騰位",
                     $"用無效石 Annulment Orb 隨機移除 1 條詞綴，移除到唔想要嗰條嘅機率約 {annulProb:0.#}%（{s.TotalMods} 條入面中 1 條）。想指定移除邊邊：配 Omen of Sinistral/Dextral Annulment 只移除前綴/後綴。另一招係混沌石 + Omen of Whittling：移除最低詞綴等級嗰條再加新詞。",
                     annulProb, p.Annulment,
-                    "Annul 移除錯目標詞：件裝價值大跌，停手評估——賣走止蝕通常好過再 Annul 賭。或者混沌石隨機移除一條再加一條新詞（唔係全洗）。"));
+                    "Annul 移除錯目標詞：件裝價值大跌，停手評估——賣走止蝕通常好過再 Annul 賭。或者混沌石隨機移除一條再加一條新詞（唔係全洗）。", "annulment"));
                 r.TotalExpectedChaos += p.Annulment;
                 if (isPrefix) openP++; else openS++;
             }
@@ -219,7 +250,8 @@ internal static class Planner
                 $"Greater/Perfect 崇高石有最低詞綴等級保證（35/50，soft floor 例外），想避低階垃圾詞可考慮，貴啲。先食 Omen 鎖定只出{(isPrefix ? "前綴" : "後綴")}，再用崇高石加詞。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
                 (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : ""),
                 prob, expected,
-                "出唔到想要：(1) 仲有空位→繼續 Exalt；(2) 滿位出垃圾→無效石移除（隨機，可能移除錯；配 Sinistral/Dextral Annulment 指定邊邊）；(3) 混沌石隨機移除一條再加新詞（配 Whittling 移除最低等級詞、配 Sinistral/Dextral Erasure 指定移除邊邊）；(4) 賣走止蝕買成品。每救一次成本都加，救之前對比成品價。"));
+                "出唔到想要：(1) 仲有空位→繼續 Exalt；(2) 滿位出垃圾→無效石移除（隨機，可能移除錯；配 Sinistral/Dextral Annulment 指定邊邊）；(3) 混沌石隨機移除一條再加新詞（配 Whittling 移除最低等級詞、配 Sinistral/Dextral Erasure 指定移除邊邊）；(4) 賣走止蝕買成品。每救一次成本都加，救之前對比成品價。",
+                isPrefix ? "omen-sinistral" : "omen-dextral", false, expectedAttempts));
             r.TotalExpectedChaos += expected;
             if (isPrefix) openP--; else openS--;
         }
@@ -227,11 +259,11 @@ internal static class Planner
         r.Steps.Add(new("進階選項：褻瀆 Desecrated / 破裂 Fracturing（可選）",
             "Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）可加一條褻瀆詞，喺 Well of Souls 三揀一 reveal；一件裝只可有一條褻瀆詞，滿詞時會先隨機移除一條。Fracturing Orb 可鎖定一條詞（1.0 規則：稀有裝至少 4 條可破裂詞，褻瀆詞唔計），鎖啱核心詞之後再洗其他詞就安全好多，但鎖錯就冇得救，貴嘢先考慮。",
             null, 0,
-            "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。"));
+            "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。", "desecrated", true));
         r.Steps.Add(new("收尾：神聖石 Divine Orb（可選）",
             "只重 roll 現有詞綴數值，唔加唔減詞。數值差先用；用之前計：神聖石價錢 vs 數值提升值唔值。",
             null, p.Divine,
-            "Roll 到更差：可以再 Divine，但每次都係錢；唔好無限追完美 roll。"));
+            "Roll 到更差：可以再 Divine，但每次都係錢；唔好無限追完美 roll。", "divine", true));
         if (missing.Count == 0)
             r.Warnings.Add("冇揀目標詞綴，或者件裝已經有齊目標詞——唔使再做裝，考慮 Divine 執數值或直接用。");
         return r;
@@ -239,7 +271,7 @@ internal static class Planner
 
     // Monte Carlo: attempts to hit all targets sequentially, cost percentiles.
     public static (double median, double p90, double mean) SimulateCost(
-        List<(TargetMod mod, double probPct)> targets, CurrencyPrices p, int trials = 20000, int seed = 42)
+        List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p, int trials = 20000, int seed = 42)
     {
         var rng = new Random(seed);
         var costs = new double[trials];

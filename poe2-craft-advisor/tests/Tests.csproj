@@ -7,8 +7,10 @@
     <DefineConstants>UPDATE_LOGIC_ONLY</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Core.cs" Link="Core.cs" />
-    <Compile Include="../src/Trade.cs" Link="Trade.cs" />
-      <Compile Include="../src/Update.cs" Link="Update.cs" />
+    <Compile Include="../PoE2CraftAdvisor/Core.cs" Link="Core.cs" />
+    <Compile Include="../PoE2CraftAdvisor/Trade.cs" Link="Trade.cs" />
+    <Compile Include="../PoE2CraftAdvisor/Affixes.cs" Link="Affixes.cs" />
+    <EmbeddedResource Include="../data/affixes.json" Link="affixes.json" />
+      <Compile Include="../PoE2CraftAdvisor/Update.cs" Link="Update.cs" />
   </ItemGroup>
 </Project>
