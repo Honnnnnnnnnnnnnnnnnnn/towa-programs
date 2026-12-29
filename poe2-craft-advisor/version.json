@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.5.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.5.0/PoE2CraftAdvisor-Windows-x64-v1.5.0.zip",
-  "sha256": "6bc49a340a4168c2a4593996258e0fbea08453c1fa153cf610106621671f6db3",
+  "sha256": "a1af10146333ca9ec8215373de681249e21bfcd75bf407a7873a3a444ec692f6",
   "notes": "v1.5：修 Omen 邏輯 bug——另一邊詞綴已滿時唔再建議左旋/右旋 Omen（崇高石只能加有空位嗰邊，食 Omen 係浪費），計劃逐步模擬空位，成本模型同步修正。示範預期成本由約64.7c修正為約46.4c。測試94/94。",
   "date": "2026-12-29"
 }
