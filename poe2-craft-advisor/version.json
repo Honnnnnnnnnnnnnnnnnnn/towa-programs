@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.11.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.11.0/PoE2CraftAdvisor-Windows-x64-v1.11.0.zip",
-  "sha256": "",
+  "sha256": "f59dbb16b8c15f16e21cbc0568085b2cc1eb7b3ff82752f7aa9791d4ae8e103f",
   "notes": "v1.11（連 v1.9/v1.10 一日一次 upload）：v1.9 互動逐步實作——左邊填每步實際出現詞綴（下拉揀/貼 Ctrl+Alt+C 同步），右邊流程圖即時重算下一步材料、成功/失敗率、失敗分支，可 undo/reset；v1.10 成功率改詞綴池計法——目標權重÷池總權重，按裝備類型/ilvl/前後綴分池、貨幣最低詞級、已有 family 排除（唔會重覆），無權重類型標等機率估計；v1.11 下一步候選路線比較——崇高/Homogenising/褻瀆三揀一/Essence 保底/聯盟重鑄 Forgemark/混沌換詞/三合一/Fracturing/Vaal，最大機率優先或成本優先，太貴路線備注標「太貴，唔建議用」唔做首選。測試 253/253。",
   "date": "2026-12-29"
 }
