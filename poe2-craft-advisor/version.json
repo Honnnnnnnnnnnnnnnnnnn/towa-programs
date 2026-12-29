@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.12.1",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.12.1/PoE2CraftAdvisor-Windows-x64-v1.12.1.zip",
-  "sha256": "",
+  "sha256": "d808c8ebda314580d1103ec2cc86251c5fc286a8697d750e48b8bf670c59dd4c",
   "notes": "v1.12.1（任務 0005 bugfix）：修實作進度入詞兩大問題——(1) 下拉揀詞＋填數值／只填數值唔再掉走詞名變「[前綴] 150」，合併顯示詞名＋數值；(2) 修繁中 %物理傷害（%IPD，「增加(170—179)%物理傷害」等）別名與 family 自動反推，三種入詞方式（繁中打字／下拉揀詞／只打數值）目標進度全部正確判定為已達成。",
   "date": "2026-12-29"
 }
