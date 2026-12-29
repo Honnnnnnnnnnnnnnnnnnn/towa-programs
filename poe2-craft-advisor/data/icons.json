@@ -1,0 +1,274 @@
+{
+ "transmutation": {
+  "label": "蛻變石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeToMagic.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "transmutation-greater": {
+  "label": "高階蛻變石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeToMagic.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "transmutation-perfect": {
+  "label": "完美蛻變石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeToMagic.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "augmentation": {
+  "label": "增幅石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyAddModToMagic.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "augmentation-greater": {
+  "label": "高階增幅石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyAddModToMagic.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "augmentation-perfect": {
+  "label": "完美增幅石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyAddModToMagic.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "regal": {
+  "label": "富豪石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeMagicToRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "regal-greater": {
+  "label": "高階富豪石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeMagicToRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "regal-perfect": {
+  "label": "完美富豪石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeMagicToRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "exalted": {
+  "label": "崇高石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyAddModToRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "exalted-greater": {
+  "label": "高階崇高石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyAddModToRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "exalted-perfect": {
+  "label": "完美崇高石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyAddModToRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "chaos": {
+  "label": "混沌石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyRerollRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "chaos-greater": {
+  "label": "高階混沌石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyRerollRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "chaos-perfect": {
+  "label": "完美混沌石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyRerollRare.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "annulment": {
+  "label": "無效石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/AnnullOrb.webp",
+  "size": [
+   80,
+   80
+  ]
+ },
+ "divine": {
+  "label": "神聖石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyModValues.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-sinistral": {
+  "label": "左旋提升之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens2Yellow.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-dextral": {
+  "label": "右旋提升之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens3Yellow.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-whittling": {
+  "label": "削切之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens1Dark.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-sinistral-erasure": {
+  "label": "左旋抺除之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens2Dark.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-dextral-erasure": {
+  "label": "右旋抺除之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens3Dark.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-sinistral-annulment": {
+  "label": "左旋廢止之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens2Purple.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-dextral-annulment": {
+  "label": "右旋廢止之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/VoodooOmens3Purple.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "omen-light": {
+  "label": "光明之兆",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/OmenOnAnnulRemoveAbyssMod.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "essence-lesser": {
+  "label": "次級精髓",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/LifeEssenceLesser.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "essence": {
+  "label": "精髓",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/LifeEssence.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "essence-greater": {
+  "label": "高階精髓",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/GreaterLifeEssence.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "essence-perfect": {
+  "label": "完美精髓",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/LifeEssencePerfect.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "desecrated": {
+  "label": "褻瀆 Bone（肋骨）",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Abyss/PreservedRibs.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "bone-jawbone": {
+  "label": "保存良好的顎骨",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Abyss/PreservedJawbone.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "bone-collarbone": {
+  "label": "保存良好的鎖骨",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Abyss/PreservedCalvicle.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "bone-cranium": {
+  "label": "保存良好的顱骨",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Abyss/PreservedCranium.webp",
+  "size": [
+   108,
+   108
+  ]
+ },
+ "fracturing": {
+  "label": "破裂石",
+  "source": "https://cdn.poe2db.tw/image/Art/2DItems/Currency/FracturingOrb.webp",
+  "size": [
+   108,
+   108
+  ]
+ }
+}

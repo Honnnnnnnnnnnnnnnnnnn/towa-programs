@@ -13,29 +13,33 @@ internal static class Program
 }
 
 /// <summary>
-/// 語意顏色 token（深色主題）。所有文字/背景配對已逐對計 WCAG 對比：
-/// 主文字 #F2F3F7 對背景/卡片/浮層 = 16.3 / 14.5 / 12.9 : 1（≥4.5 ✓）
-/// 次文字 #C3C9D6 對背景/卡片/浮層 = 10.9 / 9.7 / 8.6 : 1（≥4.5 ✓）
-/// 主掣字 #1A1405 對 accent #FFC107 = 11.2 : 1；accent 對卡片 = 9.9 : 1
-/// 警告 #FFD166 對卡片 = 11.1 : 1；錯誤字 #FFB4A8 對錯誤底 #3A1F24 = 8.8 : 1
-/// 成功 #7BD88F 對卡片 = 9.2 : 1；邊框 #6B7488 對背景/卡片 = 3.9 / 3.4 : 1（非文字 ≥3 ✓）
+/// 語意顏色 token（PoE2 暗黑金屬風：深色底 + 金色/銅色邊框 + 稀有度色）。
+/// 所有文字/背景配對已逐對計 WCAG 對比（背景 #0D0B09 / 卡片 #171310 / 浮層 #221C16）：
+/// 主文字 #F5EFE3 = 17.2 / 16.1 / 14.7 : 1；次文字 #D8CBB2 = 12.3 / 11.5 / 10.5 : 1（≥4.5 ✓）
+/// 金 #C8A24A = 8.2 / 7.7 / 7.0；亮金 #E8C15A = 11.4 / 10.7 / 9.8
+/// 魔法藍 #8FB7FF = 9.7 / 9.1 / 8.3；稀有黃 #FFE873 = 15.9 / 15.0 / 13.7；獨特橙 #FF9E57 = 9.6 / 9.0 / 8.3
+/// 主掣字 #1A1206 對金 #C8A24A = 7.7、對亮金 = 10.8；成功 #8FD694 對成功底 = 8.3；錯誤 #FFB4A8 對錯誤底 = 9.6
+/// 銅邊框 #A8842F 對三層底 = 5.6 / 5.3 / 4.8（非文字 ≥3 ✓）
 /// </summary>
 internal static class Theme
 {
-    public static readonly Color Bg = Color.FromArgb(0x14, 0x16, 0x1D);
-    public static readonly Color Card = Color.FromArgb(0x1E, 0x21, 0x2B);
-    public static readonly Color Raised = Color.FromArgb(0x26, 0x2A, 0x36);
-    public static readonly Color Text = Color.FromArgb(0xF2, 0xF3, 0xF7);
-    public static readonly Color TextSecondary = Color.FromArgb(0xC3, 0xC9, 0xD6);
-    public static readonly Color Border = Color.FromArgb(0x6B, 0x74, 0x88);
-    public static readonly Color Accent = Color.FromArgb(0xFF, 0xC1, 0x07);
-    public static readonly Color AccentHover = Color.FromArgb(0xFF, 0xD5, 0x4F);
-    public static readonly Color OnAccent = Color.FromArgb(0x1A, 0x14, 0x05);
-    public static readonly Color Success = Color.FromArgb(0x7B, 0xD8, 0x8F);
+    public static readonly Color Bg = Color.FromArgb(0x0D, 0x0B, 0x09);
+    public static readonly Color Card = Color.FromArgb(0x17, 0x13, 0x10);
+    public static readonly Color Raised = Color.FromArgb(0x22, 0x1C, 0x16);
+    public static readonly Color Text = Color.FromArgb(0xF5, 0xEF, 0xE3);
+    public static readonly Color TextSecondary = Color.FromArgb(0xD8, 0xCB, 0xB2);
+    public static readonly Color Border = Color.FromArgb(0xA8, 0x84, 0x2F); // 銅金邊框
+    public static readonly Color Accent = Color.FromArgb(0xC8, 0xA2, 0x4A); // 金
+    public static readonly Color AccentHover = Color.FromArgb(0xE8, 0xC1, 0x5A); // 亮金
+    public static readonly Color OnAccent = Color.FromArgb(0x1A, 0x12, 0x06);
+    public static readonly Color MagicBlue = Color.FromArgb(0x8F, 0xB7, 0xFF);
+    public static readonly Color RareYellow = Color.FromArgb(0xFF, 0xE8, 0x73);
+    public static readonly Color UniqueOrange = Color.FromArgb(0xFF, 0x9E, 0x57);
+    public static readonly Color Success = Color.FromArgb(0x8F, 0xD6, 0x94);
     public static readonly Color Warning = Color.FromArgb(0xFF, 0xD1, 0x66);
     public static readonly Color Error = Color.FromArgb(0xFF, 0xB4, 0xA8);
-    public static readonly Color ErrorBg = Color.FromArgb(0x3A, 0x1F, 0x24);
-    public static readonly Color SuccessBg = Color.FromArgb(0x1D, 0x33, 0x26);
+    public static readonly Color ErrorBg = Color.FromArgb(0x33, 0x18, 0x1C);
+    public static readonly Color SuccessBg = Color.FromArgb(0x17, 0x30, 0x1F);
 
     // 字體尺度（pt，約等於 12/14/16/20px @96dpi）：Caption 9.5 / Body 11 / Subtitle 12.5 / Title 16
     public const string FontName = "Microsoft JhengHei UI"; // 繁中 fallback（Segoe UI 無繁中字形）
@@ -44,6 +48,26 @@ internal static class Theme
     public static Font Body => new(FontName, 11f);
     public static Font BodyBold => new(FontName, 11f, FontStyle.Bold);
     public static Font Caption => new(FontName, 9.5f);
+}
+
+/// <summary>金邊卡片：銅金邊框 + 頂部金線，PoE 物品框感覺。邊框寬按 DPI 縮放。</summary>
+internal sealed class GoldPanel : Panel
+{
+    public Color BorderColor { get; set; } = Theme.Border;
+    public bool TopAccent { get; set; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        float scale = DeviceDpi / 96f;
+        using var pen = new Pen(BorderColor, Math.Max(1f, scale));
+        var r = ClientRectangle;
+        e.Graphics.DrawRectangle(pen, r.X, r.Y, r.Width - 1, r.Height - 1);
+        if (TopAccent)
+        {
+            using var gold = new SolidBrush(Theme.Accent);
+            e.Graphics.FillRectangle(gold, r.X, r.Y, r.Width, Math.Max(2f, 2 * scale));
+        }
+    }
 }
 
 internal sealed class MainForm : Form
@@ -79,7 +103,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.3";
+        Text = "PoE2 做裝顧問 v1.4";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -130,12 +154,12 @@ internal sealed class MainForm : Form
         var header = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Padding = new Padding(24, 8, 24, 8) };
         var title = new Label
         {
-            Text = "PoE2 做裝顧問", Font = Theme.Title, ForeColor = Theme.Text,
+            Text = "PoE2 做裝顧問", Font = Theme.Title, ForeColor = Theme.AccentHover,
             AutoSize = true, Dock = DockStyle.Left,
         };
         var sub = new Label
         {
-            Text = "v1.3｜詞綴按類型/ilvl 篩選 · 圖示流程計劃 · 材料自動查價比成品",
+            Text = "v1.4｜遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -183,7 +207,7 @@ internal sealed class MainForm : Form
         b.FlatAppearance.BorderColor = primary ? Theme.Accent : Theme.Border;
         b.FlatAppearance.BorderSize = 1;
         // 五態：hover 疊亮、pressed 再深、focus 外框、disabled 自動降對比
-        b.MouseEnter += (_, _) => { if (b.Enabled) b.BackColor = primary ? Theme.AccentHover : Color.FromArgb(0x30, 0x35, 0x45); };
+        b.MouseEnter += (_, _) => { if (b.Enabled) b.BackColor = primary ? Theme.AccentHover : Color.FromArgb(0x33, 0x2A, 0x1E); };
         b.MouseLeave += (_, _) => b.BackColor = primary ? Theme.Accent : Theme.Raised;
         b.GotFocus += (_, _) => b.FlatAppearance.BorderColor = Theme.Accent;
         b.LostFocus += (_, _) => b.FlatAppearance.BorderColor = primary ? Theme.Accent : Theme.Border;
@@ -193,9 +217,9 @@ internal sealed class MainForm : Form
     /// <summary>一張分區卡：標題 + 說明 + 內容（TableLayout 單欄）。</summary>
     private static (Panel card, TableLayoutPanel body) Card(string title, string? hint = null)
     {
-        var card = new Panel
+        var card = new GoldPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Card,
+            Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Card, TopAccent = true,
             Padding = new Padding(16), Margin = new Padding(0, 0, 0, 16),
         };
         var body = new TableLayoutPanel
@@ -205,7 +229,7 @@ internal sealed class MainForm : Form
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.Controls.Add(new Label
         {
-            Text = title, Font = Theme.Subtitle, ForeColor = Theme.Text,
+            Text = title, Font = Theme.Subtitle, ForeColor = Theme.AccentHover,
             AutoSize = true, Margin = new Padding(0, 0, 0, 4),
         });
         if (hint is not null)
@@ -293,11 +317,11 @@ internal sealed class MainForm : Form
         // ④ 貨幣價格
         var (card4, body4) = Card("④ 材料價格（自動查，chaos 等值）", "撳「自動查材料價」即刻查貨幣/Omen/Essence 價填入，唔使自己輸入；查完想改就直接改格仔（手動覆寫）。");
         var prow = Row();
-        PriceBox("exalted", "崇高石", prow); PriceBox("omenSin", "Sinistral Omen", prow);
-        PriceBox("omenDex", "Dextral Omen", prow); PriceBox("annul", "無效石", prow);
-        PriceBox("whittling", "Whittling Omen", prow); PriceBox("regal", "富豪石", prow);
-        PriceBox("trans", "蛻變石", prow); PriceBox("aug", "增幅石", prow);
-        PriceBox("divine", "神聖石", prow); PriceBox("essence", "Essence", prow);
+        PriceBox("exalted", "崇高石", prow, "exalted"); PriceBox("omenSin", "Sinistral Omen", prow, "omen-sinistral");
+        PriceBox("omenDex", "Dextral Omen", prow, "omen-dextral"); PriceBox("annul", "無效石", prow, "annulment");
+        PriceBox("whittling", "Whittling Omen", prow, "omen-whittling"); PriceBox("regal", "富豪石", prow, "regal");
+        PriceBox("trans", "蛻變石", prow, "transmutation"); PriceBox("aug", "增幅石", prow, "augmentation");
+        PriceBox("divine", "神聖石", prow, "divine"); PriceBox("essence", "Essence", prow, "essence");
         PriceBox("divineInChaos", "1 Divine = ? chaos", prow);
         PriceBox("exaltedInChaos", "1 Exalted = ? chaos", prow);
         body4.Controls.Add(prow);
@@ -347,19 +371,19 @@ internal sealed class MainForm : Form
         _targets.Font = Theme.Body;
         _targets.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Theme.Raised, ForeColor = Theme.Text, Font = Theme.BodyBold,
+            BackColor = Theme.Raised, ForeColor = Theme.AccentHover, Font = Theme.BodyBold,
             Alignment = DataGridViewContentAlignment.MiddleLeft,
         };
         _targets.DefaultCellStyle = new DataGridViewCellStyle
         {
             BackColor = Theme.Card, ForeColor = Theme.Text,
-            SelectionBackColor = Color.FromArgb(0x3A, 0x3F, 0x52),
+            SelectionBackColor = Color.FromArgb(0x4A, 0x3A, 0x1A),
             SelectionForeColor = Theme.Text,
         };
         _targets.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
         {
             BackColor = Theme.Raised, ForeColor = Theme.Text,
-            SelectionBackColor = Color.FromArgb(0x3A, 0x3F, 0x52),
+            SelectionBackColor = Color.FromArgb(0x4A, 0x3A, 0x1A),
             SelectionForeColor = Theme.Text,
         };
         _targets.GridColor = Theme.Border;
@@ -371,20 +395,28 @@ internal sealed class MainForm : Form
         FillLegacyTargets();
     }
 
-    private void PriceBox(string key, string label, FlowLayoutPanel parent)
+    private void PriceBox(string key, string label, FlowLayoutPanel parent, string? iconId = null)
     {
         var cell = new FlowLayoutPanel
         {
             FlowDirection = FlowDirection.TopDown, AutoSize = true,
             Margin = new Padding(0, 0, 16, 8), WrapContents = false,
         };
+        var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        if (iconId is not null && LoadIcon(iconId) is { } img)
+            head.Controls.Add(new PictureBox
+            {
+                Image = img, SizeMode = PictureBoxSizeMode.Zoom,
+                Width = 24, Height = 24, Margin = new Padding(0, 0, 4, 0),
+            });
         var l = Lbl(label, secondary: true);
-        l.Margin = new Padding(0, 0, 0, 4);
+        l.Margin = new Padding(0, 2, 0, 0);
+        head.Controls.Add(l);
+        cell.Controls.Add(head);
         var tb = new TextBox { Width = 112, Height = 36 };
         StyleInput(tb);
         tb.Margin = new Padding(0);
         _prices[key] = tb;
-        cell.Controls.Add(l);
         cell.Controls.Add(tb);
         parent.Controls.Add(cell);
     }
@@ -398,7 +430,7 @@ internal sealed class MainForm : Form
         };
         wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 330));
+        wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 380));
         wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         panel.Controls.Add(wrap);
 
@@ -457,7 +489,8 @@ internal sealed class MainForm : Form
             "• 機率係估計值，唔係官方權重（官方冇公開完整權重），可以自己改。\n" +
             "• 詞綴數據來自 poe2db.tw（2026-12-29）：手套/頭/身/鞋/腰帶/戒指/項鍊/雙手劍/珠寶，按類型+ilvl 篩選。\n" +
             "• 材料價自動查（poe.ninja Currency Exchange 數據）；成品用官方交易 instant buyout。查唔到會講明，可手動填。\n" +
-            "• 成品搜尋用底材名 + 已知詞綴 ID 篩選，部分詞綴未有 ID 會漏篩，結果僅供參考。";
+            "• 成品搜尋用底材名 + 已知詞綴 ID 篩選，部分詞綴未有 ID 會漏篩，結果僅供參考。\n" +
+            "• 材料圖示係 PoE2 遊戲圖示（版權屬 GGG，經 poe2db.tw 取得），非官方工具。";
     }
 
     private void ParseItem()
@@ -706,41 +739,22 @@ internal sealed class MainForm : Form
         finally { btn.Enabled = true; btn.Text = old; }
     }
 
-    // ---------- 計劃流程圖：材料圖示卡 + 箭嘴 ----------
-    private static readonly Dictionary<string, (Color color, string glyph, string label)> MaterialIcons = new()
-    {
-        ["transmutation"] = (Color.FromArgb(0x7B, 0xD8, 0x8F), "蛻", "蛻變石"),
-        ["augmentation"] = (Color.FromArgb(0x8F, 0xC8, 0xFF), "增", "增幅石"),
-        ["regal"] = (Color.FromArgb(0xFF, 0xD1, 0x66), "富", "富豪石"),
-        ["exalted"] = (Color.FromArgb(0xFF, 0xC1, 0x07), "崇", "崇高石"),
-        ["chaos"] = (Color.FromArgb(0xC9, 0x8F, 0xFF), "混", "混沌石"),
-        ["annulment"] = (Color.FromArgb(0xFF, 0x8F, 0x8F), "無", "無效石"),
-        ["divine"] = (Color.FromArgb(0xFF, 0xE8, 0x8F), "神", "神聖石"),
-        ["omen-sinistral"] = (Color.FromArgb(0xFF, 0x9E, 0x57), "左", "Sinistral Omen"),
-        ["omen-dextral"] = (Color.FromArgb(0x57, 0xC8, 0xFF), "右", "Dextral Omen"),
-        ["omen-whittling"] = (Color.FromArgb(0xB8, 0xFF, 0x8F), "削", "Whittling Omen"),
-        ["essence"] = (Color.FromArgb(0x8F, 0xFF, 0xE0), "精", "Essence"),
-        ["desecrated"] = (Color.FromArgb(0x9E, 0x8F, 0xFF), "褻", "褻瀆 Bone"),
-        ["fracturing"] = (Color.FromArgb(0xFF, 0x8F, 0xD1), "裂", "破裂石"),
-    };
+    // ---------- 計劃流程圖：遊戲圖示卡 + 箭嘴 ----------
+    private readonly Dictionary<string, Image?> _iconCache = new();
 
-    /// <summary>自繪材料圖示（色珠 + 字），唔用遊戲美術資產。按 DPI 縮放。</summary>
-    private Bitmap DrawMaterialIcon(string materialId, int size)
+    /// <summary>載入嵌入嘅遊戲圖示（離線）；冇就 null，UI 用文字後備。</summary>
+    private Image? LoadIcon(string materialId)
     {
-        var (color, glyph, _) = MaterialIcons.TryGetValue(materialId, out var m)
-            ? m : (Theme.Border, "?", materialId);
-        var bmp = new Bitmap(size, size);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
-            new Rectangle(0, 0, size, size), ControlPaint.Light(color), ControlPaint.Dark(color), 45f);
-        g.FillEllipse(brush, 2, 2, size - 4, size - 4);
-        using var pen = new Pen(Theme.Border, 2);
-        g.DrawEllipse(pen, 2, 2, size - 4, size - 4);
-        using var font = new Font(Theme.FontName, size * 0.42f, FontStyle.Bold, GraphicsUnit.Pixel);
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        g.DrawString(glyph, font, Brushes.Black, new RectangleF(0, 0, size, size), sf);
-        return bmp;
+        if (_iconCache.TryGetValue(materialId, out var cached)) return cached;
+        Image? img = null;
+        var bytes = MaterialCatalog.IconBytes(materialId);
+        if (bytes is not null)
+        {
+            using var ms = new MemoryStream(bytes);
+            img = Image.FromStream(ms);
+        }
+        _iconCache[materialId] = img;
+        return img;
     }
 
     private void RenderPlanFlow(PlanResult plan)
@@ -748,52 +762,99 @@ internal sealed class MainForm : Form
         _planFlow.SuspendLayout();
         _planFlow.Controls.Clear();
         float scale = DeviceDpi / 96f;
-        int iconSize = (int)(52 * scale);
+        int iconSize = (int)(56 * scale);
+        int smallIcon = (int)(30 * scale);
         int n = 1;
         foreach (var step in plan.Steps)
         {
             if (n > 1)
                 _planFlow.Controls.Add(new Label
                 {
-                    Text = "➜", Font = new Font(Theme.FontName, 20f, FontStyle.Bold),
+                    Text = "→", Font = new Font(Theme.FontName, 20f, FontStyle.Bold),
                     ForeColor = Theme.Accent, AutoSize = true,
-                    Margin = new Padding(2, 28, 2, 0),
+                    Margin = new Padding(2, 36, 2, 0),
                 });
-            var card = new Panel
+            var card = new GoldPanel
             {
-                Width = (int)(230 * scale), Height = (int)(150 * scale),
+                Width = (int)(244 * scale), Height = (int)(196 * scale),
                 BackColor = Theme.Raised, Margin = new Padding(4),
-                Padding = new Padding(10),
+                Padding = new Padding(10), TopAccent = !step.Optional,
+                BorderColor = step.Optional ? Theme.Border : Theme.Accent,
             };
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.Raised };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = Theme.Raised };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, iconSize + 4));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, smallIcon + 18));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var pic = new PictureBox
+
+            // 主材料：真遊戲圖示 + 名稱；圖示缺失就文字後備
+            var headRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+            if (LoadIcon(step.MaterialId) is { } mainImg)
+                headRow.Controls.Add(new PictureBox
+                {
+                    Image = mainImg, SizeMode = PictureBoxSizeMode.Zoom,
+                    Width = iconSize, Height = iconSize, Margin = new Padding(0, 0, 8, 0),
+                });
+            headRow.Controls.Add(new Label
             {
-                Image = DrawMaterialIcon(step.MaterialId, iconSize),
-                SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill,
-            };
-            layout.Controls.Add(pic, 0, 0);
+                Text = $"{n}. {(step.Optional ? "（可選）" : "")}{MaterialCatalog.Label(step.MaterialId)}",
+                Font = Theme.BodyBold, ForeColor = Theme.RareYellow, AutoSize = true,
+                Margin = new Padding(0, 14, 0, 0), MaximumSize = new Size((int)(150 * scale), 0),
+            });
+            layout.Controls.Add(headRow, 0, 0);
+
+            // 相關材料小圖示列（各階/配搭 Omen/Bone），hover 睇名
+            var relRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0, 2, 0, 2) };
+            var info = MaterialCatalog.Find(step.MaterialId);
+            if (info is not null && info.Related.Length > 0)
+            {
+                relRow.Controls.Add(new Label
+                {
+                    Text = "相關：", Font = Theme.Caption, ForeColor = Theme.TextSecondary,
+                    AutoSize = true, Margin = new Padding(0, 6, 2, 0),
+                });
+                var tip = new ToolTip();
+                foreach (var rel in info.Related.Take(6))
+                {
+                    if (LoadIcon(rel) is { } relImg)
+                    {
+                        var pb = new PictureBox
+                        {
+                            Image = relImg, SizeMode = PictureBoxSizeMode.Zoom,
+                            Width = smallIcon, Height = smallIcon, Margin = new Padding(1),
+                        };
+                        tip.SetToolTip(pb, MaterialCatalog.Label(rel));
+                        relRow.Controls.Add(pb);
+                    }
+                    else
+                        relRow.Controls.Add(new Label
+                        {
+                            Text = MaterialCatalog.Label(rel), Font = Theme.Caption,
+                            ForeColor = Theme.TextSecondary, AutoSize = true,
+                        });
+                }
+            }
+            layout.Controls.Add(relRow, 0, 1);
+
             layout.Controls.Add(new Label
             {
-                Text = $"{n}. {(step.Optional ? "（可選）" : "")}{step.Title}",
-                Font = Theme.Caption, ForeColor = Theme.Text, Dock = DockStyle.Fill,
-            }, 0, 1);
+                Text = step.Title, Font = Theme.Caption, ForeColor = Theme.Text, Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+            }, 0, 2);
             string meta = (step.ProbPct is null ? "" : $"機率 {step.ProbPct:0.#}%｜") +
                 (step.ExpectedAttempts > 1.05 ? $"平均 {step.ExpectedAttempts:0.#} 次｜" : "") +
                 (step.ExpectedCostChaos > 0 ? $"約 {step.ExpectedCostChaos:0.#} chaos" : "");
             layout.Controls.Add(new Label
             {
                 Text = meta, Font = Theme.Caption, ForeColor = Theme.Warning, Dock = DockStyle.Fill,
-            }, 0, 2);
+            }, 0, 3);
             layout.Controls.Add(new Label
             {
-                Text = "↳ 出唔到：" + step.FailBranch,
+                Text = "→ 出唔到：" + step.FailBranch,
                 Font = Theme.Caption, ForeColor = Theme.TextSecondary, Dock = DockStyle.Fill,
                 AutoEllipsis = true,
-            }, 0, 3);
+            }, 0, 4);
             card.Controls.Add(layout);
             _planFlow.Controls.Add(card);
             n++;

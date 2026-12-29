@@ -207,5 +207,14 @@ Check("material exalted chaos", Math.Abs(chaosMap["exalted"] - 0.002714 * 19.43)
 Check("material omen chaos", Math.Abs(chaosMap["omen-sinistral"] - 0.06722 * 19.43) < 0.001);
 Check("material bad rate empty", MaterialPrices.ToChaosMap(new[] { ("exalted", 1.0) }, 0).Count == 0);
 
+// --- v1.4: game icons embedded + catalog ---
+Check("icon catalog 34 materials", MaterialCatalog.All.Length == 34);
+Check("all icons embedded", MaterialCatalog.All.All(m => MaterialCatalog.HasIcon(m.Id)));
+Check("icon png signature", MaterialCatalog.IconBytes("exalted") is { Length: > 100 } b && b[0] == 0x89 && b[1] == (byte)'P');
+Check("related ids exist", MaterialCatalog.All.All(m => m.Related.All(r => MaterialCatalog.Find(r) != null)));
+Check("plan step materials have icons", gPlan.Steps.All(st => MaterialCatalog.HasIcon(st.MaterialId)));
+Check("omen label", MaterialCatalog.Label("omen-sinistral").Contains("左旋"));
+Check("unknown material no icon", !MaterialCatalog.HasIcon("nope"));
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;
