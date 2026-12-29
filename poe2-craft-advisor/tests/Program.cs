@@ -1,0 +1,179 @@
+using PoE2CraftAdvisor;
+
+int pass = 0, fail = 0;
+void Check(string name, bool cond)
+{
+    if (cond) { pass++; Console.WriteLine($"PASS {name}"); }
+    else { fail++; Console.WriteLine($"FAIL {name}"); }
+}
+
+// 1. Parse rare with 1 prefix, 2 suffixes -> open 2P/1S (Lam example: two prefixes open)
+string sample = """
+Item Class: Body Armours
+Rarity: Rare
+Rage Sanctuary
+Heroic Armour
+--------
+Quality: +20% (augmented)
+Armour: 392 (augmented)
+--------
+Requirements:
+Level: 62
+--------
+Item Level: 62
+--------
+{ Prefix Modifier "Stalwart" (Tier: 3) }
++78 to maximum Life
+{ Suffix Modifier "of the Fox" (Tier: 2) }
++32% to Fire Resistance
+{ Suffix Modifier "of the Penguin" (Tier: 4) }
++25% to Cold Resistance
+""";
+var item = ItemParser.Parse(sample);
+Check("parse name", item.Name == "Rage Sanctuary");
+Check("parse base", item.Base == "Heroic Armour");
+Check("parse ilvl", item.ItemLevel == 62);
+Check("prefix count 1", item.PrefixCount == 1);
+Check("suffix count 2", item.SuffixCount == 2);
+var (maxP, maxS) = item.SlotCaps();
+Check("open prefix 2", maxP - item.PrefixCount == 2);
+Check("open suffix 1", maxS - item.SuffixCount == 1);
+Check("tier parsed", item.Mods[0].Tier == 3);
+Check("has life", Catalog.ItemHas(item, Catalog.Targets[0]));
+Check("has fire res", Catalog.ItemHas(item, Catalog.Targets.First(t => t.Name.Contains("火抗"))));
+Check("no lightning res", !Catalog.ItemHas(item, Catalog.Targets.First(t => t.Name.Contains("電抗"))));
+
+// 2. TC parse
+string tc = """
+物品類別: 胸甲
+稀有度: 稀有
+憤怒庇護所
+英雄鎧甲
+--------
+物品等級: 62
+--------
+{ 前綴 Modifier (階級: 3) }
++78 最大生命
+{ 後綴 Modifier (階級: 2) }
++32% 火焰抗性
+""";
+var tcItem = ItemParser.Parse(tc);
+Check("tc prefix", tcItem.PrefixCount == 1);
+Check("tc suffix", tcItem.SuffixCount == 1);
+Check("tc tier", tcItem.Mods[0].Tier == 3);
+
+// 3. Planner: rare, 2 open prefix, target life+armour prefix
+var prices = new CurrencyPrices { Exalted = 10, OmenSinistral = 5, OmenDextral = 5, Annulment = 30, OmenWhittling = 20, Divine = 100 };
+var targets = new List<(TargetMod, double)>
+{
+    (Catalog.Targets.First(t => t.Name.Contains("最大生命")), 10),
+    (Catalog.Targets.First(t => t.Name.Contains("電抗")), 10),
+};
+var plan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3 }, targets, prices);
+Check("plan steps >=3", plan.Steps.Count >= 3);
+Check("plan mentions Sinistral", plan.Steps.Any(s => s.Title.Contains("Sinistral")));
+Check("plan mentions Dextral", plan.Steps.Any(s => s.Title.Contains("Dextral")));
+// expected: each 1/0.1=10 attempts *15 =150, total 300
+Check("expected cost 300", Math.Abs(plan.TotalExpectedChaos - 300) < 0.01);
+Check("fail branches present", plan.Steps.All(s => s.FailBranch.Length > 0));
+
+// 4. Full prefix -> annul step
+var plan2 = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 5 },
+    new List<(TargetMod, double)> { (Catalog.Targets[0], 10) }, prices);
+Check("annul step when full", plan2.Steps.Any(s => s.Title.Contains("騰位")));
+
+// 5. Normal -> transmutation first
+var plan3 = Planner.Build(new CraftState { Rarity = "Normal", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 0 }, targets, prices);
+Check("normal starts transmutation", plan3.Steps[0].Title.Contains("Transmutation"));
+
+// 6. Corrupted warning
+var plan4 = Planner.Build(new CraftState { Rarity = "Rare", Corrupted = true }, targets, prices);
+Check("corrupted warning", plan4.Warnings.Any(w => w.Contains("汙染")));
+
+// 7. Simulation sanity: p=10%, per attempt 15 -> mean ~150
+var (median, p90, mean) = Planner.SimulateCost(
+    new List<(TargetMod, double)> { (Catalog.Targets[0], 10) }, prices);
+Check("sim mean ~150", mean is > 130 and < 170);
+Check("sim p90 > median", p90 > median);
+
+// 8. Verdict warning triggers
+Check("verdict warn", Planner.CompareVerdict(300, 200).Contains("唔好做"));
+Check("verdict ok", Planner.CompareVerdict(100, 200).Contains("可以做"));
+Check("verdict no price", Planner.CompareVerdict(100, null).Contains("未查到"));
+
+// 9. Currency conversion
+var p2 = new CurrencyPrices { DivineInChaos = 200, ExaltedInChaos = 2 };
+Check("chaos convert", TradeChecker.ToChaos(new Listing("x", 15, "chaos", "", "", ""), p2) == 15);
+Check("divine convert", TradeChecker.ToChaos(new Listing("x", 1, "divine", "", "", ""), p2) == 200);
+Check("unknown currency null", TradeChecker.ToChaos(new Listing("x", 1, "mirror", "", "", ""), p2) is null);
+Check("no rate null", TradeChecker.ToChaos(new Listing("x", 1, "divine", "", "", ""), new CurrencyPrices()) is null);
+
+// 10. Lam's gloves (2026-12-28 screenshot, TC): accuracy prefix, +2 melee/AS/armour-applies suffixes
+string gloves = """
+物品類別: 手套
+稀有度: 稀有
+遺忘 護指套
+泰坦長手套
+--------
+護甲值: 137
+--------
+需求: 等級 54, 67 力量
+--------
+{ 固有 Modifier }
++18% 閃電抗性
+{ 前綴 Modifier (階級: 4) }
++218 命中值
+{ 後綴 Modifier (階級: 1) }
+全部近戰技能的等級 +2
+{ 後綴 Modifier (階級: 1) }
+增加 15% 攻擊速度
+{ 後綴 Modifier (階級: 1) }
++43% 的護甲值也會套用至元素傷害
+""";
+var g = ItemParser.Parse(gloves);
+Check("gloves name", g.Name == "遺忘 護指套");
+Check("gloves base", g.Base == "泰坦長手套");
+Check("gloves prefix 1 (accuracy)", g.PrefixCount == 1);
+Check("gloves suffix 3 (full)", g.SuffixCount == 3);
+var (gMaxP, gMaxS) = g.SlotCaps();
+Check("gloves open prefix 2", gMaxP - g.PrefixCount == 2);
+Check("gloves open suffix 0", gMaxS - g.SuffixCount == 0);
+Check("gloves armour property not a mod", g.Mods.Count == 5);
+Check("gloves has +melee", Catalog.ItemHas(g, Catalog.Targets.First(t => t.Name.Contains("+近戰"))));
+Check("gloves has attack speed", Catalog.ItemHas(g, Catalog.Targets.First(t => t.Name.Contains("攻擊速度"))));
+Check("gloves no life yet", !Catalog.ItemHas(g, Catalog.Targets[0]));
+// TC keyword variants for prefix targets
+var tcFlat = ItemParser.Parse("物品類別: 手套\n稀有度: 稀有\n測試\n泰坦長手套\n--------\n{ 前綴 Modifier (階級: 2) }\n附加 8 至 14 物理傷害至攻擊\n{ 前綴 Modifier (階級: 2) }\n增加 60% 護甲值\n");
+Check("tc flat phys detected", Catalog.ItemHas(tcFlat, Catalog.Targets.First(t => t.Name.Contains("Flat 物理"))));
+Check("tc %armour detected", Catalog.ItemHas(tcFlat, Catalog.Targets.First(t => t.Name.Contains("% 護甲"))));
+// Plan for gloves: life + flat phys into 2 open prefixes, Sinistral only
+var gTargets = new List<(TargetMod, double)>
+{
+    (Catalog.Targets[0], 14),
+    (Catalog.Targets.First(t => t.Name.Contains("Flat 物理")), 12),
+};
+var gPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 0, TotalMods = 4 }, gTargets, prices);
+Check("gloves plan no annul needed", !gPlan.Steps.Any(s => s.Title.Contains("騰位")));
+Check("gloves plan Sinistral", gPlan.Steps.Any(s => s.Title.Contains("Sinistral")));
+
+
+// --- GitHub 自動更新邏輯 ---
+Check("update newer patch", UpdateLogic.IsNewer("1.2.1", "1.2.0"));
+Check("update same not newer", !UpdateLogic.IsNewer("1.2.0", "1.2.0"));
+Check("update older not newer", !UpdateLogic.IsNewer("1.1.9", "1.2.0"));
+Check("update minor beats patch", UpdateLogic.IsNewer("1.3.0", "1.2.9"));
+Check("update v prefix", UpdateLogic.IsNewer("v2.0", "1.9.9"));
+Check("update short version", UpdateLogic.CompareVersions("1.2", "1.2.0") == 0);
+var manifest = UpdateLogic.ParseManifest("{\"name\":\"x\",\"version\":\"9.9.9\",\"downloadUrl\":\"https://github.com/a/b/releases/download/x-v9.9.9/x.zip\",\"sha256\":\"" + new string('a', 64) + "\",\"notes\":\"n\",\"date\":\"2026-12-29\"}");
+Check("manifest parse ok", manifest != null && manifest.Version == "9.9.9" && manifest.Sha256.Length == 64);
+Check("manifest bad json null", UpdateLogic.ParseManifest("not json") == null);
+Check("manifest non-github url rejected", UpdateLogic.ParseManifest("{\"version\":\"1.0\",\"downloadUrl\":\"https://evil.example/x.zip\"}") == null);
+Check("manifest missing version rejected", UpdateLogic.ParseManifest("{\"downloadUrl\":\"https://github.com/a/b.zip\"}") == null);
+var data = System.Text.Encoding.UTF8.GetBytes("hello update");
+Check("sha256 verify ok", UpdateLogic.VerifySha256(data, UpdateLogic.Sha256Hex(data)));
+Check("sha256 verify uppercase ok", UpdateLogic.VerifySha256(data, UpdateLogic.Sha256Hex(data).ToUpperInvariant()));
+Check("sha256 tampered rejected", !UpdateLogic.VerifySha256(data, new string('0', 64)));
+Check("sha256 empty rejected", !UpdateLogic.VerifySha256(data, ""));
+
+Console.WriteLine($"\n{pass} passed, {fail} failed");
+return fail == 0 ? 0 : 1;
