@@ -2,7 +2,7 @@
   "name": "PoE2 裝備質素檢測",
   "version": "2.6.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-item-checker-v2.6.0/PoE2ItemChecker-Windows-x64-v2.6.0.zip",
-  "sha256": "",
+  "sha256": "1983d45338dd6aa0c74312b9e25d3f7365cce5a237b88f29f07220cd44dc5d82",
   "notes": "v2.6：新增 GitHub 自動更新（開程式背景檢查、撳掣先下載、SHA256 核對、失敗保留舊版）。",
   "date": "2026-12-29"
 }
