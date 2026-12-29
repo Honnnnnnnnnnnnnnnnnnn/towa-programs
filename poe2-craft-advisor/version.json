@@ -1,0 +1,8 @@
+{
+  "name": "PoE2 做裝顧問",
+  "version": "1.2.0",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.2.0/PoE2CraftAdvisor-Windows-x64-v1.2.0.zip",
+  "sha256": "",
+  "notes": "v1.2：新增 GitHub 自動更新（開程式背景檢查、撳掣先下載、SHA256 核對、失敗保留舊版）。",
+  "date": "2026-12-29"
+}
