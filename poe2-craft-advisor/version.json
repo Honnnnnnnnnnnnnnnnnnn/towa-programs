@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.8.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.8.0/PoE2CraftAdvisor-Windows-x64-v1.8.0.zip",
-  "sha256": "",
+  "sha256": "d55f5c5151b00754af7b6d62c73a66ced5dd61635082a11e1ee264844dee1120",
   "notes": "v1.8：失敗分支圖像化——每步主卡下「✗ 失敗 X%」分叉去失敗卡（材料真圖示、做法、成本；↻繼續試/⟲換底材/⚒救援/✗唔好做紅框/■止蝕/✓接受，符號+文字+顏色）；成功率顯示——每步單次成功率、平均次數、累計聯合成功率、失敗率，流程尾成個計劃一次過成功率（各步相乘，機率來源標 poe2db權重或估計值）；補混沌石價格格。測試 154/154。",
   "date": "2026-12-29"
 }
