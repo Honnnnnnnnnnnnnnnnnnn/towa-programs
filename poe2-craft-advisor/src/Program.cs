@@ -1,14 +1,61 @@
 namespace PoE2CraftAdvisor;
 
+/// <summary>v1.11.1 啟動防護：任何未處理例外都寫 log + 彈訊息，唔再 silent 死（Lam 報開程式冇反應）。</summary>
+internal static class CrashLog
+{
+    public static string LogPath
+    {
+        get
+        {
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PoE2CraftAdvisor");
+                Directory.CreateDirectory(dir);
+                return Path.Combine(dir, "crash.log");
+            }
+            catch { return Path.Combine(Path.GetTempPath(), "PoE2CraftAdvisor-crash.log"); }
+        }
+    }
+    public static void Write(string stage, Exception? ex)
+    {
+        try { File.AppendAllText(LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {stage}: {ex}\r\n"); } catch { }
+    }
+    public static void Show(string stage, Exception ex)
+    {
+        Write(stage, ex);
+        try
+        {
+            MessageBox.Show(
+                $"做裝顧問出錯（{stage}）：\n{ex.Message}\n\n詳細已寫入：\n{LogPath}\n\n請將呢個 log 檔俾 Nene 睇。",
+                "PoE2 做裝顧問", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch { }
+    }
+}
+
 internal static class Program
 {
     [STAThread]
     private static void Main()
     {
-        // program_ui_design 硬規則：PerMonitorV2 必須喺建立任何控件/字體之前設定
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        Application.ThreadException += (_, e) => CrashLog.Show("介面執行緒", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex) CrashLog.Show("未處理例外", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) => { CrashLog.Write("背景工作", e.Exception); e.SetObserved(); };
+        try
+        {
+            CrashLog.Write("啟動", null);
+            // program_ui_design 硬規則：PerMonitorV2 必須喺建立任何控件/字體之前設定
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            ApplicationConfiguration.Initialize();
+            Application.Run(new MainForm());
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Show("啟動失敗", ex);
+        }
     }
 }
 
@@ -123,7 +170,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.11";
+        Text = "PoE2 做裝顧問 v1.11.1";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -158,9 +205,9 @@ internal sealed class MainForm : Form
         root.Controls.Add(_status, 0, 2);
 
         _ready = true;
-        EnsureSession();
-        RefreshProgressUI();
-        ShowWelcome();
+        try { EnsureSession(); } catch (Exception ex) { CrashLog.Write("EnsureSession", ex); }
+        try { RefreshProgressUI(); } catch (Exception ex) { CrashLog.Write("RefreshProgressUI", ex); }
+        try { ShowWelcome(); } catch (Exception ex) { CrashLog.Write("ShowWelcome", ex); }
         Shown += async (_, _) =>
         {
             _pendingUpdate = await UpdateService.CheckAsync();
@@ -182,7 +229,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.11｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
+            Text = "v1.11.1｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };

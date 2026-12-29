@@ -140,3 +140,4 @@
 ## 未驗部分
 開發環境係 Linux，Windows GUI 顯示、剪貼簿、4K 排版、即時查價要喺你部 Windows 驗。
 邏輯層（解析、空位、計劃、成本、警告、模擬）已用自動測試驗證 31/31 通過。
+> **開唔到程式？** 下載後要成個 zip 解壓到資料夾先開 `PoE2CraftAdvisor.exe`，唔好喺 zip 入面直接開、唔好淨係拎 exe 出嚟（旁邊幾個 DLL 要一齊，缺咗會冇反應）。v1.11.1 起出錯會彈訊息，log 喺 `%LOCALAPPDATA%\PoE2CraftAdvisor\crash.log`。
