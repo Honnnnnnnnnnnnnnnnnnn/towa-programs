@@ -8,9 +8,16 @@ namespace PoE2CraftAdvisor;
 // families with tiers (tier, ilvl gate, weight, EN/TC text, value ranges).
 // weight == 1 means poe2db has NO weight data for that tier (unknown, not real).
 internal sealed record AffixTier(int Tier, int Ilvl, double Weight, string NameEn, string NameTw, string TextEn, string TextTw);
-internal sealed record AffixFamily(string Gen, string Family, List<AffixTier> Tiers)
+internal sealed record AffixFamily(string Gen, string Family, List<AffixTier> Tiers, List<string>? Groups = null, List<string>? TagList = null)
 {
     public string Side => Gen == "prefix" ? "Prefix" : "Suffix";
+    /// <summary>Mod groups (affixes.json "families" array): an item cannot roll
+    /// two mods sharing a group, so present groups are removed from the pool.
+    /// In the current data every entry is a single group equal to Family.</summary>
+    public List<string> ModGroups => Groups is { Count: > 0 } ? Groups : new() { Family };
+    /// <summary>Modifier tags (poe2db): Omen of Homogenising only adds mods
+    /// sharing a tag with an existing mod.</summary>
+    public List<string> Tags => TagList ?? new();
 }
 internal sealed record AffixClass(string Key, string NameEn, string NameTw, bool WeightsAvailable, List<AffixFamily> Families);
 
@@ -58,8 +65,18 @@ internal static class AffixDb
                                 double TW() => t.TryGetProperty("weight", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : 1;
                                 tiers.Add(new AffixTier(TI("tier"), TI("ilvl"), TW(), TS("name_en"), TS("name_tw"), TS("text_en"), TS("text_tw")));
                             }
+                        var groups = new List<string>();
+                        if (f.TryGetProperty("families", out var gs))
+                            foreach (var g in gs.EnumerateArray())
+                                if (g.ValueKind == JsonValueKind.String && g.GetString() is { Length: > 0 } gv)
+                                    groups.Add(gv);
+                        var tags = new List<string>();
+                        if (f.TryGetProperty("tags", out var tg))
+                            foreach (var g in tg.EnumerateArray())
+                                if (g.ValueKind == JsonValueKind.String && g.GetString() is { Length: > 0 } tv)
+                                    tags.Add(tv);
                         if (tiers.Count > 0)
-                            families.Add(new AffixFamily(FS("gen"), FS("family"), tiers));
+                            families.Add(new AffixFamily(FS("gen"), FS("family"), tiers, groups, tags));
                     }
                 result[cls.Name] = new AffixClass(cls.Name, S("name_en"), S("name_tw"), weights, families);
             }
@@ -121,36 +138,25 @@ internal static class AffixDb
 
     /// <summary>
     /// Affixes that can roll on this class at this ilvl: one option per family,
-    /// best reachable tier, probability from poe2db weights when available
-    /// (family tier weights / total side weights at ilvl, excluding families
-    /// already on the item). ProbPct null = no weight data, estimate needed.
+    /// best reachable tier. ProbPct is the side-pool probability (as if the side
+    /// were locked by an Omen / the other side full), computed by PoolProbability
+    /// with families already on the item excluded and the pool renormalised.
+    /// Null only when the family cannot roll at this ilvl at all.
     /// </summary>
     public static List<AffixOption> OptionsFor(string classKey, int ilvl, ItemInfo? item)
     {
         var options = new List<AffixOption>();
         if (!Classes.TryGetValue(classKey, out var cls)) return options;
-        var onItem = new HashSet<string>();
-        if (item is not null)
-            foreach (var fam in cls.Families)
-                if (item.Mods.Any(m => ModMatchesFamily(m.Text, fam)))
-                    onItem.Add(fam.Family);
-
-        foreach (string gen in new[] { "prefix", "suffix" })
+        var present = item is null ? new List<string>() : FamiliesOnItem(classKey, item);
+        var onItem = present.ToHashSet();
+        foreach (var fam in cls.Families)
         {
-            var sideFams = cls.Families.Where(f => f.Gen == gen).ToList();
-            double totalWeight = sideFams
-                .Where(f => !onItem.Contains(f.Family))
-                .SelectMany(f => f.Tiers.Where(t => t.Ilvl <= ilvl && t.Weight > 1))
-                .Sum(t => t.Weight);
-            foreach (var fam in sideFams)
-            {
-                var reachable = fam.Tiers.Where(t => t.Ilvl <= ilvl).OrderBy(t => t.Tier).ToList();
-                if (reachable.Count == 0) continue;
-                double famWeight = reachable.Where(t => t.Weight > 1).Sum(t => t.Weight);
-                double? prob = cls.WeightsAvailable && totalWeight > 0 && famWeight > 0
-                    ? famWeight / totalWeight * 100.0 : null;
-                options.Add(new AffixOption(fam, reachable[0], reachable.Count, prob, onItem.Contains(fam.Family)));
-            }
+            var reachable = fam.Tiers.Where(t => t.Ilvl <= ilvl).OrderBy(t => t.Tier).ToList();
+            if (reachable.Count == 0) continue;
+            var calc = PoolProbability(classKey, ilvl, fam.Family, present,
+                openPrefix: 1, openSuffix: 1, lockToTargetSide: true);
+            options.Add(new AffixOption(fam, reachable[0], reachable.Count,
+                calc?.ProbPct, onItem.Contains(fam.Family)));
         }
         return options;
     }
@@ -160,12 +166,247 @@ internal static class AffixDb
     {
         string core = CoreText(modText);
         if (core.Length < 3) return false;
-        return fam.Tiers.Any(t => CoreText(t.TextTw) == core || CoreText(t.TextEn) == core);
+        if (fam.Tiers.Any(t => CoreText(t.TextTw) == core || CoreText(t.TextEn) == core))
+            return true;
+        // Actual rolled text differs from range text (e.g. "+25 力量" vs
+        // "+(31—33)點力量", "物理傷害提高 160%" vs "增加(155—169)%物理傷害"):
+        // fall back to family aliases, hybrid families need their second stat.
+        return AliasMatches(modText, fam.Family);
+    }
+
+    private static bool Has(string text, params string[] keys) =>
+        keys.Any(k => text.Contains(k, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Keyword aliases for common families, used to recognise rolled
+    /// mod text and generic catalog targets. Hybrid families require both stats
+    /// so e.g. %phys+accuracy is not mistaken for plain %phys.</summary>
+    internal static bool AliasMatches(string text, string family) => family switch
+    {
+        "LocalPhysicalDamagePercent" =>
+            Has(text, "物理傷害提高", "increased Physical Damage") && !Has(text, "命中", "Accuracy"),
+        "LocalIncreasedPhysicalDamagePercentAndAccuracyRating" =>
+            Has(text, "物理傷害", "Physical Damage") && Has(text, "命中", "Accuracy"),
+        "PhysicalDamage" =>
+            Has(text, "附加", "Adds") && Has(text, "物理傷害", "Physical Damage"),
+        "IncreaseSocketedGemLevel" =>
+            Has(text, "近戰技能", "Melee Skill") && Has(text, "等級", "Level"),
+        "IncreasedAccuracy" =>
+            Has(text, "命中值", "Accuracy Rating") && !Has(text, "物理傷害", "Physical Damage", "照亮", "Light Radius"),
+        "Strength" => Has(text, "點力量", "to Strength") || CoreText(text) == "力量",
+        "Dexterity" => Has(text, "點敏捷", "to Dexterity") || CoreText(text) == "敏捷",
+        "Intelligence" => Has(text, "點智慧", "to Intelligence") || CoreText(text) == "智慧",
+        "IncreasedLife" => Has(text, "最大生命", "maximum Life"),
+        "IncreasedMana" => Has(text, "最大魔力", "maximum Mana"),
+        "FireResistance" => Has(text, "火焰抗性", "Fire Resistance"),
+        "ColdResistance" => Has(text, "冰冷抗性", "Cold Resistance"),
+        "LightningResistance" => Has(text, "閃電抗性", "Lightning Resistance"),
+        "ChaosResistance" => Has(text, "混沌抗性", "Chaos Resistance"),
+        "IncreasedAttackSpeed" => Has(text, "攻擊速度", "Attack Speed"),
+        "MovementSpeed" => Has(text, "移動速度", "Movement Speed"),
+        _ => false,
+    };
+
+    /// <summary>Which family (in this class) a rolled mod text belongs to, if recognisable.</summary>
+    public static string? MatchFamily(string classKey, string side, string modText)
+    {
+        if (!Classes.TryGetValue(classKey, out var cls)) return null;
+        var sideFams = cls.Families.Where(f => f.Side == side).ToList();
+        // Exact core match first (unambiguous), alias second.
+        string core = CoreText(modText);
+        var exact = sideFams.FirstOrDefault(f =>
+            f.Tiers.Any(t => CoreText(t.TextTw) == core || CoreText(t.TextEn) == core));
+        if (exact is not null) return exact.Family;
+        return sideFams.FirstOrDefault(f => AliasMatches(modText, f.Family))?.Family;
+    }
+
+    /// <summary>Families already on a parsed item (recognisable ones only).</summary>
+    public static List<string> FamiliesOnItem(string classKey, ItemInfo item)
+    {
+        var result = new List<string>();
+        foreach (var m in item.Mods.Where(m => m.Kind is "Prefix" or "Suffix"))
+        {
+            string? fam = MatchFamily(classKey, m.Kind, m.Text);
+            if (fam is not null && !result.Contains(fam)) result.Add(fam);
+        }
+        return result;
+    }
+
+    /// <summary>Resolve a craft target to a family in this class: explicit family
+    /// first, then alias match on its name/keywords. Null = cannot pool-calculate.</summary>
+    public static string? ResolveTargetFamily(string classKey, CraftTarget target)
+    {
+        if (!Classes.TryGetValue(classKey, out var cls)) return null;
+        if (target.Family.Length > 0 && cls.Families.Any(f => f.Family == target.Family))
+            return target.Family;
+        string text = target.Name + " " + string.Join(" ", target.Keywords ?? Array.Empty<string>());
+        return cls.Families.Where(f => f.Side == target.Side)
+            .FirstOrDefault(f => AliasMatches(text, f.Family))?.Family;
     }
 
     internal static string CoreText(string s)
     {
         var chars = s.Where(ch => !char.IsDigit(ch) && ch is not ('(' or ')' or '—' or '-' or '+' or '%' or '.' or ' ' or '至')).ToArray();
         return new string(chars).ToLowerInvariant();
+    }
+
+    // ---------- v1.10: success probability from the real affix pool ----------
+    // Lam's correction: mods never repeat on one item, and each item class has
+    // its own prefix/suffix pools. So the chance of rolling a target family is
+    //   target weight / total weight of everything that can still roll,
+    // where the pool is filtered by: item class (+variant), ilvl tier gates,
+    // open sides (full side contributes nothing; an Omen locks to one side;
+    // with NO Omen and both sides open, prefixes+suffixes form ONE combined
+    // weighted pool — the side is not chosen 50/50 first), currency minimum
+    // modifier level (Greater/Perfect), and mod groups already on the item
+    // (excluded, denominator renormalised — junk rolls shrink the pool too).
+    // Weights: poe2db weights where available; where poe2db has none
+    // (two-hand swords, jewels, str/dex/int body armours) every family in the
+    // pool is assumed equally likely (1 family = 1 unit) and labelled estimate.
+    // That assumption cannot see tier-count differences inside a family, so
+    // best-tier chance is only shown when real weights exist.
+
+    /// <param name="ProbPct">Chance the next added mod is the target family (any tier).</param>
+    /// <param name="BestTierProbPct">Chance it is also the best reachable tier (weights only).</param>
+    /// <param name="Detail">Human-readable calculation breakdown for the UI.</param>
+    internal sealed record PoolCalc(double ProbPct, double? BestTierProbPct, string BestTierLabel,
+        double Numerator, double Denominator, string Unit, int PoolFamilies,
+        List<string> ExcludedFamilies, bool WeightsAvailable, string Detail);
+
+    /// <summary>Family record lookup (tags/side) for route planning.</summary>
+    public static AffixFamily? FamilyOf(string classKey, string family) =>
+        Classes.TryGetValue(classKey, out var cls)
+            ? cls.Families.FirstOrDefault(f => f.Family == family) : null;
+
+    /// <summary>Families on one side sharing any tag with the present mods
+    /// (Omen of Homogenising pool restriction).</summary>
+    public static List<string> HomogenisingPool(string classKey, string side,
+        IReadOnlyCollection<string> presentFamilies)
+    {
+        if (!Classes.TryGetValue(classKey, out var cls)) return new();
+        var tags = presentFamilies
+            .Select(f => FamilyOf(classKey, f)).Where(f => f is not null)
+            .SelectMany(f => f!.Tags).ToHashSet();
+        if (tags.Count == 0) return new();
+        return cls.Families.Where(f => f.Side == side && f.Tags.Any(tags.Contains))
+            .Select(f => f.Family).ToList();
+    }
+
+    /// <summary>Desecrated-exclusive (Amanamu/Kurgal/Ulaman) family counts per
+    /// side, where verified. Only two-hand swords verified so far (9 prefix /
+    /// 8 suffix, poe2way 1.0.1 data checked 2026-12-29); other classes return
+    /// null and the route model labels its rate an upper bound.</summary>
+    public static (int Prefix, int Suffix)? DesecratedExclusiveCounts(string classKey) =>
+        classKey == "two_hand_swords" ? (9, 8) : null;
+
+    /// <summary>
+    /// Probability that one added modifier (Exalted/Regal/Augment/Transmutation
+    /// style roll) is <paramref name="targetFamily"/>.
+    /// <paramref name="lockToTargetSide"/> = Omen of Sinistral/Dextral Exaltation
+    /// active. Without it, every open side joins one combined pool.
+    /// <paramref name="minModLevel"/> = currency floor (Greater Exalted 35,
+    /// Perfect Exalted 50, Greater Transmutation/Augmentation 44, Perfect 70;
+    /// 0 = normal currency). Tiers below the floor cannot roll; a family whose
+    /// tiers are all below the floor (or above ilvl) leaves the pool entirely.
+    /// Returns null when the target family is not in this class / cannot roll.
+    /// </summary>
+    public static PoolCalc? PoolProbability(string classKey, int ilvl, string targetFamily,
+        IReadOnlyCollection<string> presentFamilies, int openPrefix, int openSuffix,
+        bool lockToTargetSide, int minModLevel = 0,
+        IReadOnlyCollection<string>? onlyFamilies = null)
+    {
+        if (!Classes.TryGetValue(classKey, out var cls)) return null;
+        var target = cls.Families.FirstOrDefault(f => f.Family == targetFamily);
+        if (target is null) return null;
+
+        // Mod groups already present block every family sharing a group.
+        var blockedGroups = new HashSet<string>();
+        foreach (string pf in presentFamilies)
+        {
+            var fam = cls.Families.FirstOrDefault(f => f.Family == pf);
+            if (fam is not null) foreach (string g in fam.ModGroups) blockedGroups.Add(g);
+            else blockedGroups.Add(pf);
+        }
+
+        bool targetIsPrefix = target.Side == "Prefix";
+        // Which sides can the added mod land on?
+        bool poolPrefix, poolSuffix;
+        string sideNote;
+        if (lockToTargetSide)
+        {
+            poolPrefix = targetIsPrefix; poolSuffix = !targetIsPrefix;
+            sideNote = $"Omen 鎖定只出{(targetIsPrefix ? "前綴" : "後綴")}池";
+        }
+        else if (openPrefix > 0 && openSuffix > 0)
+        {
+            poolPrefix = poolSuffix = true;
+            sideNote = "冇 Omen、兩邊都有空位：前綴+後綴合併一個池按權重抽（唔係先五五開揀邊）";
+        }
+        else
+        {
+            poolPrefix = openPrefix > 0; poolSuffix = openSuffix > 0;
+            sideNote = poolPrefix ? "後綴已滿，只能出前綴池" : "前綴已滿，只能出後綴池";
+        }
+        if ((targetIsPrefix && !poolPrefix) || (!targetIsPrefix && !poolSuffix))
+            return null; // target side cannot receive a mod right now
+
+        List<AffixTier> Eligible(AffixFamily f) => f.Tiers
+            .Where(t => t.Ilvl <= ilvl && t.Ilvl >= minModLevel)
+            .OrderBy(t => t.Tier).ToList();
+
+        var targetTiers = Eligible(target);
+        if (targetTiers.Count == 0) return null; // ilvl / floor gate: cannot roll
+        bool targetBlocked = target.ModGroups.Any(blockedGroups.Contains);
+
+        var pool = new List<(AffixFamily Fam, List<AffixTier> Tiers)>();
+        var excluded = new List<string>();
+        foreach (var fam in cls.Families)
+        {
+            if (fam.Gen == "prefix" && !poolPrefix) continue;
+            if (fam.Gen == "suffix" && !poolSuffix) continue;
+            if (onlyFamilies is not null && !onlyFamilies.Contains(fam.Family)) continue;
+            var tiers = Eligible(fam);
+            if (tiers.Count == 0) continue; // ilvl/floor gate removes whole family
+            if (fam.ModGroups.Any(blockedGroups.Contains))
+            {
+                if (fam.Family != targetFamily) excluded.Add(fam.Family);
+                continue;
+            }
+            pool.Add((fam, tiers));
+        }
+
+        bool weighted = cls.WeightsAvailable;
+        double numerator, denominator;
+        double? bestTierProb = null;
+        string unit;
+        if (weighted)
+        {
+            unit = "權重";
+            denominator = pool.Sum(x => x.Tiers.Where(t => t.Weight > 1).Sum(t => t.Weight));
+            numerator = targetBlocked ? 0
+                : targetTiers.Where(t => t.Weight > 1).Sum(t => t.Weight);
+            if (denominator > 0 && !targetBlocked)
+                bestTierProb = targetTiers[0].Weight / denominator * 100.0;
+        }
+        else
+        {
+            unit = "family（等權重假設）";
+            denominator = pool.Count;
+            numerator = targetBlocked ? 0 : 1;
+        }
+        if (denominator <= 0) return null;
+        double prob = numerator / denominator * 100.0;
+        string bestLabel = $"T{targetTiers[0].Tier}（ilvl {targetTiers[0].Ilvl}+）";
+        string detail =
+            $"池計算：{cls.NameTw} ilvl {ilvl}，{sideNote}；" +
+            $"池入面 {pool.Count} 個 family" +
+            (excluded.Count > 0 ? $"，已排除已有詞綴 {excluded.Count} 個 family（{string.Join("、", excluded)}，同 group 唔會重覆出）" : "，未有已有詞綴要排除") +
+            (minModLevel > 0 ? $"；最低詞綴等級 {minModLevel} 過濾低階 Tier" : "") +
+            $"。公式：目標{unit} {numerator:0.#} ÷ 池總{unit} {denominator:0.#} = {prob:0.##}%" +
+            (weighted
+                ? $"（poe2db 權重）；其中最高 {bestLabel} 佔 {bestTierProb:0.##}%"
+                : $"（poe2db 冇呢類權重，假設每個 family 等機率，係估計值；family 內 Tier 分佈未知，最高 {bestLabel} 機率分唔到）") +
+            (targetBlocked ? "。⚠ 目標 family 已經喺件裝上面，唔會再出，成功率 0%" : "") + "。";
+        return new PoolCalc(prob, bestTierProb, bestLabel, numerator, denominator, unit,
+            pool.Count, excluded, weighted, detail);
     }
 }

@@ -387,5 +387,324 @@ var singlePlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1,
     new List<(CraftTarget, double)> { (pfx, 25) }, pFail);
 Check("single overall 25%", singlePlan.OverallSuccessPct is 25);
 
+// --- v1.9: 互動逐步實作（左右同步）Greatsword 逐步模擬 ---
+// 起點：稀有 Greatsword，前綴空2後綴空1，目標 +%物攻6% / flat物攻6% / +melee4%
+var flatPfx = CraftTarget.From(Catalog.Targets.First(x => x.Name.Contains("Flat 物理")));
+var sess = new CraftSession("Rare", 2, 1,
+    new[] { new SessionMod("Prefix", "+218 命中值", 4), new SessionMod("Suffix", "+30% 火焰抗性", 3), new SessionMod("Suffix", "+25 力量", 2) },
+    new[] { (pfx, 6.0), (flatPfx, 6.0), (sfx, 4.0) });
+var sessPrices = new CurrencyPrices { Exalted = 0.05, OmenSinistral = 1.30, OmenDextral = 0.73, Annulment = 7.6 };
+var plan0 = sess.CurrentPlan(sessPrices);
+Check("v19 initial overall 0.0144%", plan0.OverallSuccessPct is { } o0 && Math.Abs(o0 - 0.0144) < 1e-9);
+Check("v19 initial current step sinistral", sess.CurrentStep(sessPrices)?.MaterialId == "omen-sinistral");
+// 第一步出目標前綴 +%物攻
+Check("v19 step1 apply ok", sess.ApplyResult("Prefix", "物理傷害提高 160%", 2, "", "崇高+左旋") is null);
+Check("v19 step1 target done", sess.Targets[0].Done && !sess.Targets[1].Done);
+Check("v19 step1 open prefix 1", sess.OpenPrefix == 1 && sess.PrefixCount == 2);
+var plan1 = sess.CurrentPlan(sessPrices);
+Check("v19 step1 remaining overall 0.24%", plan1.OverallSuccessPct is { } o1 && Math.Abs(o1 - 0.24) < 1e-9);
+Check("v19 step1 next still flat sinistral", sess.CurrentStep(sessPrices)?.Title.Contains("Flat 物理") == true
+    && sess.CurrentStep(sessPrices)?.MaterialId == "omen-sinistral");
+Check("v19 step1 log hit", sess.Log.Count == 1 && sess.Log[0].HitTarget);
+// 第二步出垃圾詞填滿前綴 -> flat 目標要先騰位（annul），成功率跟住變
+Check("v19 step2 junk apply ok", sess.ApplyResult("Prefix", "+40 最大魔力", 3, "", "崇高+左旋") is null);
+Check("v19 step2 prefix full", sess.OpenPrefix == 0 && sess.PrefixCount == 3);
+Check("v19 step2 flat not done", !sess.Targets[1].Done && sess.Log[1].HitTarget == false);
+var plan2b = sess.CurrentPlan(sessPrices);
+Check("v19 step2 plan annul first", sess.CurrentStep(sessPrices)?.MaterialId == "annulment");
+Check("v19 step2 overall annul joint", plan2b.OverallSuccessPct is { } o2 && o2 < 0.24 && o2 > 0);
+// 填唔入滿咗嘅邊：拒絕，狀態唔變
+int logBefore = sess.Log.Count;
+Check("v19 full side rejected", sess.ApplyResult("Prefix", "物理傷害提高 100%") is not null
+    && sess.Log.Count == logBefore && sess.PrefixCount == 3);
+// 復原一步 -> 返去垃圾詞之前
+Check("v19 undo ok", sess.Undo() && sess.OpenPrefix == 1 && sess.Log.Count == 1);
+Check("v19 undo plan back to flat", sess.CurrentStep(sessPrices)?.MaterialId == "omen-sinistral");
+// 改做第二步出 flat 目標 -> 前綴滿，+melee 唔使右旋
+Check("v19 step2b flat ok", sess.ApplyResult("Prefix", "附加 40 至 70 物理傷害至攻擊", 1, "", "崇高+左旋") is null);
+Check("v19 step2b flat done", sess.Targets[1].Done);
+Check("v19 suffix no dextral omen", sess.CurrentStep(sessPrices)?.MaterialId == "exalted"
+    && sess.CurrentStep(sessPrices)?.Title.Contains("唔使 Omen") == true);
+Check("v19 remaining overall 4%", sess.CurrentPlan(sessPrices).OverallSuccessPct is 4);
+// 第三步 +melee 達成 -> 全部完成
+Check("v19 step3 melee ok", sess.ApplyResult("Suffix", "全部近戰技能的等級 +4", 2, "", "崇高石") is null);
+Check("v19 all targets done", sess.AllTargetsDone && sess.RemainingTargets.Count == 0);
+Check("v19 done no current step", sess.CurrentStep(sessPrices) is null);
+Check("v19 done overall null", sess.CurrentPlan(sessPrices).OverallSuccessPct is null);
+Check("v19 status summary done marks", sess.StatusSummary().Contains("✓") && sess.StatusSummary().Contains("前綴 3/3"));
+// 重置 -> 返起點
+sess.Reset();
+Check("v19 reset state", sess.OpenPrefix == 2 && sess.OpenSuffix == 1 && sess.Log.Count == 0
+    && sess.Targets.All(t => !t.Done) && !sess.CanUndo);
+// 改目標即時同步：加新目標、改機率，保留已達成
+sess.ApplyResult("Prefix", "物理傷害提高 160%", 2);
+sess.SyncTargets(new[] { (pfx, 6.0), (flatPfx, 12.0), (sfx, 4.0) });
+Check("v19 sync keeps done + new prob", sess.Targets[0].Done && sess.Targets[1].ProbPct == 12);
+Check("v19 sync overall recomputed", sess.CurrentPlan(sessPrices).OverallSuccessPct is { } o3 && Math.Abs(o3 - 0.48) < 1e-9);
+// 稀有度推進：白->魔法->(增幅)->富豪->稀有
+var sess2 = new CraftSession("Normal", 0, 0, null, new[] { (pfx, 6.0) });
+Check("v19 normal apply -> magic", sess2.ApplyResult("Prefix", "物理傷害提高 100%", 3) is null
+    && sess2.Rarity == "Magic" && sess2.OpenPrefix == 0 && sess2.OpenSuffix == 1);
+Check("v19 magic augment stays magic", sess2.ApplyResult("Suffix", "+20% 火焰抗性", 4) is null
+    && sess2.Rarity == "Magic" && sess2.OpenSuffix == 0);
+Check("v19 magic regal -> rare opens", sess2.ApplyResult("Suffix", "全部近戰技能的等級 +3", 3) is null
+    && sess2.Rarity == "Rare" && sess2.OpenPrefix == 2 && sess2.OpenSuffix == 1);
+// 貼上更新後裝備同步（解析文字為準，可復原）
+var sess3 = new CraftSession("Rare", 2, 1, null, new[] { (pfx, 6.0), (sfx, 4.0) });
+string updatedItem = """
+物品類別: 雙手劍
+稀有度: 稀有
+測試大劍
+巨劍
+--------
+物品等級: 80
+--------
+{ 前綴 Modifier (階級: 2) }
+物理傷害提高 160%
+{ 前綴 Modifier (階級: 4) }
++218 命中值
+{ 後綴 Modifier (階級: 3) }
++30% 火焰抗性
+{ 後綴 Modifier (階級: 2) }
++25 力量
+""";
+Check("v19 paste sync ok", sess3.ApplyParsedItem(ItemParser.Parse(updatedItem)) is null);
+Check("v19 paste sync state", sess3.PrefixCount == 2 && sess3.OpenPrefix == 1 && sess3.OpenSuffix == 1);
+Check("v19 paste sync target done", sess3.Targets[0].Done && !sess3.Targets[1].Done);
+Check("v19 paste sync undo", sess3.Undo() && sess3.PrefixCount == 0 && !sess3.Targets[0].Done);
+Check("v19 paste no side info rejected", sess3.ApplyParsedItem(ItemParser.Parse("稀有度: 稀有\n無標記裝")) is not null);
+// family 判定（poe2db 下拉揀詞）
+var famTarget = new CraftTarget("+(90—109) 最大生命", "Prefix", "", "", "IncreasedLife");
+var sess4 = new CraftSession("Rare", 1, 0, null, new[] { (famTarget, 8.0) });
+sess4.ApplyResult("Prefix", "+95 最大生命", 2, "IncreasedLife");
+Check("v19 family match done", sess4.Targets[0].Done);
+var sess5 = new CraftSession("Rare", 1, 0, null, new[] { (famTarget, 8.0) });
+sess5.ApplyResult("Prefix", "+95 最大魔力", 2, "IncreasedMana");
+Check("v19 family mismatch not done", !sess5.Targets[0].Done);
+// FromItem 建立 session
+var sess6 = CraftSession.FromItem(gloves82, new[] { (CraftTarget.From(Catalog.Targets[0]), 14.0) });
+Check("v19 from item gloves state", sess6.OpenPrefix == 2 && sess6.OpenSuffix == 0 && sess6.PrefixCount == 1);
+
+// --- v1.10: 成功率按真詞綴池計（Lam：詞綴唔會重覆、前後綴池分開）---
+// Greatsword ilvl80：前綴池 8 family、後綴池 19 family（poe2db 冇權重，等 family 估計）
+var gsPfx = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent",
+    Array.Empty<string>(), 2, 1, lockToTargetSide: true);
+Check("v110 sword prefix pool 8", gsPfx is { PoolFamilies: 8, Denominator: 8, Numerator: 1 });
+Check("v110 sword %phys 1/8", gsPfx is not null && Math.Abs(gsPfx.ProbPct - 12.5) < 1e-9);
+Check("v110 sword equal-family labelled", gsPfx is not null && !gsPfx.WeightsAvailable
+    && gsPfx.Detail.Contains("等機率") && gsPfx.BestTierProbPct is null);
+Check("v110 sword best tier T2 ilvl80", gsPfx?.BestTierLabel.Contains("T2") == true);
+// 已有命中前綴 -> 排除，池 7，成功率升
+var gsExcl = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent",
+    new[] { "IncreasedAccuracy" }, 2, 1, lockToTargetSide: true);
+Check("v110 exclusion shrinks pool", gsExcl is { PoolFamilies: 7 } && Math.Abs(gsExcl.ProbPct - 100.0 / 7) < 1e-9);
+Check("v110 exclusion listed", gsExcl is not null && gsExcl.ExcludedFamilies.Contains("IncreasedAccuracy"));
+// 目標已喺件裝 -> 0%（唔會重覆出）
+var gsDup = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent",
+    new[] { "LocalPhysicalDamagePercent" }, 2, 1, lockToTargetSide: true);
+Check("v110 duplicate target 0%", gsDup is { ProbPct: 0 });
+// 冇 Omen 兩邊開 -> 合併池 27 family（唔係五五開揀邊）
+var gsCombined = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent",
+    Array.Empty<string>(), 2, 1, lockToTargetSide: false);
+Check("v110 no-omen combined pool 27", gsCombined is { PoolFamilies: 27 }
+    && Math.Abs(gsCombined.ProbPct - 100.0 / 27) < 1e-9);
+// 後綴池分開：+melee 1/19；前綴滿唔影響後綴池
+var gsSfx = AffixDb.PoolProbability("two_hand_swords", 80, "IncreaseSocketedGemLevel",
+    Array.Empty<string>(), 0, 1, lockToTargetSide: false);
+Check("v110 suffix pool 19 separate", gsSfx is { PoolFamilies: 19 }
+    && Math.Abs(gsSfx.ProbPct - 100.0 / 19) < 1e-9);
+// ilvl 過濾：ilvl 17 +melee 最低 Tier ilvl18 -> roll 唔到；ilvl 80 最高 T2（T1 要 81）
+Check("v110 ilvl gate blocks family",
+    AffixDb.PoolProbability("two_hand_swords", 17, "IncreaseSocketedGemLevel",
+        Array.Empty<string>(), 0, 1, false) is null);
+Check("v110 ilvl81 unlocks T1",
+    AffixDb.PoolProbability("two_hand_swords", 81, "IncreaseSocketedGemLevel",
+        Array.Empty<string>(), 0, 1, false)?.BestTierLabel.Contains("T1") == true);
+// 最低詞綴等級過濾（Greater 35 / Perfect 50）：權重池分母同分子都縮
+var gloveLife = AffixDb.PoolProbability("gloves_str", 82, "IncreasedLife",
+    new[] { "IncreasedAccuracy" }, 2, 0, lockToTargetSide: false);
+Check("v110 weighted pool denominator", gloveLife is { Denominator: 57500, Numerator: 9000, WeightsAvailable: true });
+Check("v110 weighted life prob", gloveLife is not null && Math.Abs(gloveLife.ProbPct - 9000.0 / 57500 * 100) < 1e-9);
+Check("v110 weighted best tier prob", gloveLife?.BestTierProbPct is { } bt && Math.Abs(bt - 1000.0 / 57500 * 100) < 1e-9);
+var gloveLifePerfect = AffixDb.PoolProbability("gloves_str", 82, "IncreasedLife",
+    new[] { "IncreasedAccuracy" }, 2, 0, lockToTargetSide: false, minModLevel: 50);
+Check("v110 perfect floor filters tiers", gloveLifePerfect is { Denominator: 17000, Numerator: 2000 }
+    && Math.Abs(gloveLifePerfect.ProbPct - 2000.0 / 17000 * 100) < 1e-9);
+Check("v110 floor detail noted", gloveLifePerfect?.Detail.Contains("最低詞綴等級 50") == true);
+// 認詞：實際出嘅文字 -> family（排除用）
+Check("v110 match accuracy text", AffixDb.MatchFamily("two_hand_swords", "Prefix", "+218 命中值") == "IncreasedAccuracy");
+Check("v110 match strength text", AffixDb.MatchFamily("two_hand_swords", "Suffix", "+25 力量") == "Strength");
+Check("v110 match %phys text", AffixDb.MatchFamily("two_hand_swords", "Prefix", "物理傷害提高 160%") == "LocalPhysicalDamagePercent");
+Check("v110 hybrid not plain %phys", AffixDb.MatchFamily("two_hand_swords", "Prefix", "增加 70% 物理傷害 / +160 命中值")
+    == "LocalIncreasedPhysicalDamagePercentAndAccuracyRating");
+Check("v110 resolve catalog target", AffixDb.ResolveTargetFamily("two_hand_swords", pfx) == "LocalPhysicalDamagePercent"
+    && AffixDb.ResolveTargetFamily("two_hand_swords", flatPfx) == "PhysicalDamage"
+    && AffixDb.ResolveTargetFamily("two_hand_swords", sfx) == "IncreaseSocketedGemLevel");
+// Greatsword 計劃三步重算：起點已有命中前綴+力量後綴（火抗唔喺雙手劍池，認唔到唔排除）
+// 步1 %phys：前綴池 8-1=7 -> 14.29%；步2 flat：再排除 %phys -> 6 -> 16.67%；
+// 步3 +melee：後綴池 19-1(力量)=18 -> 5.56%；聯合 = 1/7*1/6*1/18
+var gsState = new CraftState
+{
+    Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3,
+    ClassKey = "two_hand_swords", ItemLevel = 80,
+    PresentFamilies = new() { "IncreasedAccuracy", "Strength" },
+};
+var gsPlan = Planner.Build(gsState,
+    new List<(CraftTarget, double)> { (pfx, 6), (flatPfx, 6), (sfx, 4) }, sessPrices);
+var gsSteps = gsPlan.Steps.Where(st => st.CumulativeSuccessPct is not null).ToList();
+Check("v110 plan step1 1/7", Math.Abs(gsSteps[0].ProbPct!.Value - 100.0 / 7) < 1e-9);
+Check("v110 plan step2 1/6 pool shrinks", Math.Abs(gsSteps[1].ProbPct!.Value - 100.0 / 6) < 1e-9);
+Check("v110 plan step3 1/18 suffix", Math.Abs(gsSteps[2].ProbPct!.Value - 100.0 / 18) < 1e-9);
+Check("v110 plan fail = 100-success", Math.Abs(gsSteps[0].FailProbPct!.Value - (100 - 100.0 / 7)) < 1e-9);
+Check("v110 plan joint product", gsPlan.OverallSuccessPct is { } gsOv
+    && Math.Abs(gsOv - 100.0 / 7 / 6 / 18) < 1e-9);
+Check("v110 plan prob detail formula", gsSteps[0].ProbDetail.Contains("1 ÷ 池總")
+    && gsSteps[0].ProbDetail.Contains("IncreasedAccuracy"));
+Check("v110 plan prob short", gsSteps[0].ProbShort.Contains("1÷7"));
+Check("v110 plan greater/perfect alt rates", gsSteps[0].ProbDetail.Contains("Greater 崇高石")
+    && gsSteps[0].ProbDetail.Contains("Perfect 崇高石"));
+// 互動：填垃圾詞 -> 嗰個 family 退出池，下一步成功率升
+var gsSess = new CraftSession("Rare", 2, 1,
+    new[] { new SessionMod("Prefix", "+218 命中值", 4), new SessionMod("Suffix", "+25 力量", 2) },
+    new[] { (pfx, 6.0), (flatPfx, 6.0), (sfx, 4.0) },
+    classKey: "two_hand_swords", itemLevel: 80);
+Check("v110 session present families", gsSess.PresentFamilies().Contains("IncreasedAccuracy")
+    && gsSess.PresentFamilies().Contains("Strength"));
+double gsBefore = gsSess.CurrentPlan(sessPrices).Steps.First(st => st.ProbPct is not null).ProbPct!.Value;
+Check("v110 session step1 pool prob", Math.Abs(gsBefore - 100.0 / 7) < 1e-9);
+// 出垃圾前綴（冰冷傷害 family）填一位：%phys 池 8-2=6 -> 16.67%（升咗），但要先騰位
+gsSess.ApplyResult("Prefix", "附加 80 至 120 冰冷傷害", 2, "ColdDamage", "崇高+左旋");
+var gsAfterPlan = gsSess.CurrentPlan(sessPrices);
+var gsAfterStep = gsAfterPlan.Steps.First(st => st.Title.Contains("% 物理") && st.MaterialId != "annulment");
+Check("v110 junk roll raises next rate", Math.Abs(gsAfterStep.ProbPct!.Value - 100.0 / 6) < 1e-9
+    && gsAfterStep.ProbDetail.Contains("ColdDamage"));
+// 中目標後下一步池再縮：復原垃圾，改出 %phys，flat 池 8-2=6
+gsSess.Undo();
+gsSess.ApplyResult("Prefix", "物理傷害提高 160%", 2, "LocalPhysicalDamagePercent", "崇高+左旋");
+var gsFlatStep = gsSess.CurrentPlan(sessPrices).Steps.First(st => st.ProbPct is not null);
+Check("v110 hit shrinks next pool", Math.Abs(gsFlatStep.ProbPct!.Value - 100.0 / 6) < 1e-9);
+// 模擬用池機率：平均成本遠低過舊 6% 假設（每步 ~7/6/18 次 vs 16.7/16.7/25 次）
+var (_, _, gsMean) = Planner.SimulateCost(gsState,
+    new List<(CraftTarget, double)> { (pfx, 6), (flatPfx, 6), (sfx, 4) }, sessPrices);
+double gsExpectedMean = 7 * 1.35 + 6 * 1.35 + 18 * 0.05;
+Check("v110 sim mean pool-based", Math.Abs(gsMean - gsExpectedMean) / gsExpectedMean < 0.08);
+// 冇池數據 -> 手填估計後備，講明
+var noPoolPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 0, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 6) }, sessPrices);
+Check("v110 fallback labelled", noPoolPlan.Steps.First(st => st.ProbPct is not null)
+    .ProbDetail.Contains("手填估計"));
+// OptionsFor 機率都係池計（雙手劍唔再係 null/5%）
+var swordOpts = AffixDb.OptionsFor("two_hand_swords", 80, null);
+Check("v110 options pool prob sword", swordOpts.All(o => o.ProbPct is not null)
+    && Math.Abs(swordOpts.First(o => o.Family.Family == "LocalPhysicalDamagePercent").ProbPct!.Value - 12.5) < 1e-9
+    && Math.Abs(swordOpts.First(o => o.Family.Family == "IncreaseSocketedGemLevel").ProbPct!.Value - 100.0 / 19) < 1e-9);
+
+
+// --- v1.11: 路線比較（褻瀆/重鑄/Essence/同類Omen + 成本守則）---
+// 褻瀆三揀一公式：池16 -> 3/16=18.75%；Echoes 1-(1-3/16)^2=33.98%
+Check("v111 desecrated 3/N", Math.Abs(RoutePlanner.DesecratedHitPct(16, false) - 18.75) < 1e-9);
+Check("v111 desecrated echoes", Math.Abs(RoutePlanner.DesecratedHitPct(16, true)
+    - (1 - Math.Pow(1 - 3.0 / 16, 2)) * 100) < 1e-9);
+// 三合一：池8抽3 -> 1-(7/8)(6/7)(5/6)=37.5%
+Check("v111 reforge bench hit", Math.Abs(RoutePlanner.ReforgeBenchHitPct(8, 3) - 37.5) < 1e-9);
+
+// Greatsword 下一步 %phys 路線（示範價：崇高0.05/左旋1.30 已知舊價，其餘標示範假設價）
+var routePrices = new CurrencyPrices
+{
+    Exalted = 0.05, OmenSinistral = 1.30, OmenDextral = 0.73, Annulment = 7.6,
+    GreaterExalted = 0.5, PerfectExalted = 2, OmenHomogenising = 20,
+    BoneJawbone = 0.1, OmenNecromancy = 1, OmenEchoes = 5,
+    ForgemarkGreater = 1, ForgemarkPerfect = 10, BaseItem = 1,
+    Essence = 0.2, PerfectEssence = 30, Fracturing = 50, Chaos = 1, OmenErasure = 2,
+};
+var gsRouteState = new CraftState
+{
+    Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3,
+    ClassKey = "two_hand_swords", ItemLevel = 80,
+    PresentFamilies = new() { "IncreasedAccuracy", "Strength" },
+    PrefixMods = 1, SuffixMods = 2,
+};
+var cmpMax = RoutePlanner.Compare(gsRouteState, pfx, 6, routePrices, RouteMode.MaxChance, cheapestFinishedChaos: 9);
+RouteOption R(RouteComparison c, string id) => c.Routes.First(r => r.Id == id);
+Check("v111 exalt+omen 1/7", Math.Abs(R(cmpMax, "exalt-omen").SuccessPct!.Value - 100.0 / 7) < 1e-9);
+Check("v111 exalt plain combined pool", R(cmpMax, "exalt-plain").SuccessPct < R(cmpMax, "exalt-omen").SuccessPct);
+Check("v111 homogenising narrows pool", R(cmpMax, "exalt-homogenising").SuccessPct > R(cmpMax, "exalt-omen").SuccessPct);
+Check("v111 desecrated pool 7+9=16", Math.Abs(R(cmpMax, "desecrated").SuccessPct!.Value - 18.75) < 1e-9);
+Check("v111 desecrated echoes highest non-restart", R(cmpMax, "desecrated-echoes").SuccessPct
+    == cmpMax.Routes.Where(r => r.SuccessPct is not null && !r.IsRestart).Max(r => r.SuccessPct));
+Check("v111 reforge bench restart not recommended", R(cmpMax, "reforge-bench").IsRestart
+    && !ReferenceEquals(cmpMax.Recommended, R(cmpMax, "reforge-bench")));
+// 成本守則：Homogenising 示範價20 -> 每1%成本遠超最抵5倍 -> 太貴唔推薦
+Check("v111 homogenising too expensive", R(cmpMax, "exalt-homogenising").TooExpensive
+    && R(cmpMax, "exalt-homogenising").CostNote.Contains("太貴，唔建議用"));
+// Echoes 預期成本 (0.1+1+5)/33.98% = 17.9c > 成品9c -> 太貴，最大機率模式都唔推
+Check("v111 echoes too expensive vs finished", R(cmpMax, "desecrated-echoes").TooExpensive
+    && R(cmpMax, "desecrated-echoes").CostNote.Contains("貴過成品價"));
+Check("v111 max mode skips expensive", cmpMax.Recommended is not null
+    && !cmpMax.Recommended.TooExpensive && cmpMax.Recommended.Id == "desecrated");
+// 成本優先：最抵係唔用 Omen 崇高（0.05c/4%）或褻瀆，唔同最大機率首選
+var cmpCost = RoutePlanner.Compare(gsRouteState, pfx, 6, routePrices, RouteMode.CostFirst, cheapestFinishedChaos: 9);
+Check("v111 cost mode different pick", cmpCost.Recommended is not null
+    && cmpCost.Recommended.Id != cmpMax.Recommended!.Id
+    && cmpCost.Recommended.IsBestValue);
+Check("v111 every route has cost note", cmpMax.Routes.All(r => r.CostNote.Contains("備注")));
+// 冇成品價時只用倍數閾值；全部太貴 -> 冇推薦
+var allExp = RoutePlanner.Rank(new List<RouteOption>
+{
+    new("a", "A", Array.Empty<string>(), 10, 100, "", ""),
+    new("b", "B", Array.Empty<string>(), 20, 1000, "", ""),
+}, RouteMode.MaxChance, cheapestFinishedChaos: 50);
+Check("v111 all too expensive no pick", allExp.Recommended is null
+    && allExp.Summary.Contains("買成品"));
+// Essence 保底100%：魔法裝 flat 物理 Greater Abrasion
+var magicState = new CraftState
+{
+    Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 2,
+    ClassKey = "two_hand_swords", ItemLevel = 80,
+    PresentFamilies = new() { "LocalPhysicalDamagePercent", "Strength" },
+    PrefixMods = 1, SuffixMods = 1,
+};
+var cmpEss = RoutePlanner.Compare(magicState, flatPfx, 6, routePrices, RouteMode.MaxChance);
+Check("v111 essence guaranteed 100", R(cmpEss, "essence-greater").SuccessPct == 100
+    && cmpEss.Recommended?.Id == "essence-greater");
+// Perfect Battle 係替代詞（+Attack 唔係 +Melee）要講明
+var cmpMelee = RoutePlanner.Compare(gsRouteState, sfx, 4, routePrices, RouteMode.MaxChance, 9);
+Check("v111 perfect battle labelled substitute", R(cmpMelee, "essence-perfect").Detail.Contains("替代詞"));
+// Fracturing：4條可破裂先出現，鎖中指定 1/4；3條唔出現
+var fracState = new CraftState
+{
+    Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 4,
+    ClassKey = "two_hand_swords", ItemLevel = 80,
+    PresentFamilies = new() { "IncreasedAccuracy", "Strength" }, PrefixMods = 2, SuffixMods = 2,
+};
+var cmpFrac = RoutePlanner.Compare(fracState, pfx, 6, routePrices, RouteMode.MaxChance, 9);
+Check("v111 fracturing route 1/4", R(cmpFrac, "fracturing").Risk.Contains("25%"));
+Check("v111 fracturing absent at 3 mods", cmpMax.Routes.All(r => r.Id != "fracturing"));
+// Forgemark 重鑄：換走命中前綴，池回到8（命中回池）-> Greater floor35 過濾後計
+Check("v111 forgemark route exists", cmpMax.Routes.Any(r => r.Id == "forgemark-35")
+    && R(cmpMax, "forgemark-35").Risk.Contains("一次性"));
+// 已有褻瀆詞 -> 褻瀆路線消失；已破裂 -> Forgemark 消失
+var desState = new CraftState
+{
+    Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3, DesecratedCount = 1,
+    HasFractured = true, ClassKey = "two_hand_swords", ItemLevel = 80,
+    PresentFamilies = new() { "IncreasedAccuracy", "Strength" }, PrefixMods = 1, SuffixMods = 2,
+};
+var cmpDes = RoutePlanner.Compare(desState, pfx, 6, routePrices, RouteMode.MaxChance, 9);
+Check("v111 desecrated once only", cmpDes.Routes.All(r => !r.Id.StartsWith("desecrated")));
+Check("v111 fractured blocks forgemark", cmpDes.Routes.All(r => !r.Id.StartsWith("forgemark")));
+// 互動同步：填一步後路線重算（中 %phys 後下一步 flat，褻瀆池變 6+9=15）
+var routeSess = new CraftSession("Rare", 2, 1,
+    new[] { new SessionMod("Prefix", "+218 命中值", 4), new SessionMod("Suffix", "+25 力量", 2) },
+    new[] { (pfx, 6.0), (flatPfx, 6.0) }, classKey: "two_hand_swords", itemLevel: 80);
+routeSess.ApplyResult("Prefix", "物理傷害提高 160%", 2, "LocalPhysicalDamagePercent", "褻瀆三揀一");
+var nextTarget = routeSess.RemainingTargets[0];
+var cmpNext = RoutePlanner.Compare(routeSess.ToCraftState(), nextTarget.Mod, nextTarget.ProbPct,
+    routePrices, RouteMode.MaxChance, 9);
+Check("v111 routes recalc after step", Math.Abs(R(cmpNext, "desecrated").SuccessPct!.Value - 20.0) < 1e-9);
+// Vaal 危險唔入排名
+Check("v111 vaal danger unranked", R(cmpMax, "vaal").SuccessPct is null
+    && R(cmpMax, "vaal").Risk.Contains("不可逆"));
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

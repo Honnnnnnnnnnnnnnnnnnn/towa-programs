@@ -146,6 +146,15 @@ internal static class MaterialPrices
         ("bone-rib", "Abyss", "preserved-rib"),
         ("bone-jawbone", "Abyss", "preserved-jawbone"),
         ("bone-collarbone", "Abyss", "preserved-collarbone"),
+        // v1.11 route materials (ids best-effort; missing lines stay manual)
+        ("perfect-exalted", "Currency", "perfect-exalted-orb"),
+        ("fracturing", "Currency", "fracturing-orb"),
+        ("omen-homogenising", "Ritual", "omen-of-homogenising-exaltation"),
+        ("omen-necromancy", "Abyss", "omen-of-sinistral-necromancy"),
+        ("omen-echoes", "Abyss", "omen-of-abyssal-echoes"),
+        ("omen-light", "Abyss", "omen-of-light"),
+        ("omen-erasure", "Ritual", "omen-of-sinistral-erasure"),
+        ("perfect-essence", "Essences", "perfect-essence-of-the-body"),
     };
 
     /// <summary>Shown next to auto-fetched prices: source + what the number is/isn't.</summary>

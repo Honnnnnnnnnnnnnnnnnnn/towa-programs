@@ -18,6 +18,13 @@ internal sealed class ItemInfo
     public int PrefixCount => Mods.Count(m => m.Kind == "Prefix");
     public int SuffixCount => Mods.Count(m => m.Kind == "Suffix");
     public int DesecratedCount => Mods.Count(m => m.Kind == "Desecrated");
+    public int DesecratedPrefixCount => Mods.Count(m => m.Kind == "Desecrated"
+        && (m.Header.Contains("Prefix") || m.Header.Contains("前綴")));
+    public int DesecratedSuffixCount => Mods.Count(m => m.Kind == "Desecrated"
+        && (m.Header.Contains("Suffix") || m.Header.Contains("後綴")));
+    public bool HasFractured => Mods.Any(m => m.Header.Contains("Fractured") || m.Header.Contains("破裂"));
+    public bool HasEssenceMod => Mods.Any(m => m.Header.Contains("Essence") || m.Header.Contains("精髓")
+        || m.Header.Contains("Crafted") || m.Header.Contains("工藝"));
     public bool HasSideInfo => Mods.Any(m => m.Kind is "Prefix" or "Suffix");
     public (int maxP, int maxS) SlotCaps() =>
         (ItemClass.Contains("Jewel") || ItemClass.Contains("珠寶")) && Rarity is "Rare" or "稀有" ? (2, 2)
@@ -58,11 +65,11 @@ internal static class ItemParser
             {
                 header = line.Trim('{', '}', ' ');
                 kind = header.Contains("Implicit") || header.Contains("固有") ? "Implicit"
+                     : header.Contains("Desecrated") || header.Contains("褻瀆") ? "Desecrated"
                      : header.Contains("Prefix") || header.Contains("前綴") ? "Prefix"
                      : header.Contains("Suffix") || header.Contains("後綴") ? "Suffix"
                      : header.Contains("Rune") || header.Contains("符文") ? "Rune"
                      : header.Contains("Enchant") || header.Contains("附魔") ? "Enchant"
-                     : header.Contains("Desecrated") || header.Contains("褻瀆") ? "Desecrated"
                      : "Explicit";
                 var m = TierRe.Match(header);
                 tier = m.Success ? int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value) : null;
@@ -162,6 +169,17 @@ internal sealed class CraftState
     public int OpenSuffix;
     public int TotalMods;
     public bool Corrupted;
+    // v1.10 pool probability: item class key + ilvl + families already on the
+    // item (excluded from the pool, denominator renormalised). Empty/ null =
+    // no pool data, planner falls back to the user-editable estimate.
+    public string ClassKey = "";
+    public int? ItemLevel;
+    public List<string> PresentFamilies = new();
+    // v1.11 route planning state
+    public int DesecratedCount;   // one desecrated mod per item
+    public bool HasFractured;     // fractured item cannot be Forgemarked/fractured again
+    public bool HasEssenceMod;    // one essence (crafted) mod per item
+    public int PrefixMods, SuffixMods; // present counts per side (chaos/fracture odds)
 }
 
 internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 0 = unknown (未計, never substituted)
@@ -173,12 +191,18 @@ internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 
     public double Essence;
     // Desecrated bones, Preserved tier (Ancient/Altered tiers cost more, not modelled).
     public double BoneRib, BoneJawbone, BoneCollarbone;
+    // v1.11 route materials (0 = unknown, cost shown 未計, never invented)
+    public double GreaterExalted, PerfectExalted;
+    public double OmenHomogenising, OmenNecromancy, OmenEchoes, OmenLight, OmenErasure;
+    public double BoneAncient, PerfectEssence, Fracturing, ForgemarkGreater, ForgemarkPerfect;
+    public double BaseItem; // one extra same-base item for 3-to-1 reforging
     public double DivineInChaos, ExaltedInChaos; // for converting listing prices
 }
 
-internal sealed record CraftTarget(string Name, string Side, string TradeStatId, string Note)
+internal sealed record CraftTarget(string Name, string Side, string TradeStatId, string Note,
+    string Family = "", string[]? Keywords = null)
 {
-    public static CraftTarget From(TargetMod t) => new(t.Name, t.Side, t.TradeStatId, t.Note);
+    public static CraftTarget From(TargetMod t) => new(t.Name, t.Side, t.TradeStatId, t.Note, "", t.Keywords);
 }
 
 // MaterialId: transmutation/augmentation/regal/exalted/chaos/annulment/divine/
@@ -195,6 +219,10 @@ internal sealed record PlanStep(string Title, string Detail, double? ProbPct, do
     /// this one hits on a single try each (product of step probabilities).
     /// Null for unmodelled base/optional steps.</summary>
     public double? CumulativeSuccessPct { get; init; }
+    /// <summary>v1.10: how ProbPct was calculated (pool size, exclusions, formula).</summary>
+    public string ProbDetail { get; init; } = "";
+    /// <summary>v1.10: one-line pool formula for the flow card.</summary>
+    public string ProbShort { get; init; } = "";
 }
 
 /// <summary>How a failure branch should be presented (colour + symbol + label, never colour alone).</summary>
@@ -246,8 +274,10 @@ internal sealed class PlanResult
     /// NOT the chance after repeated attempts — expected attempts/cost cover that.</summary>
     public double? OverallSuccessPct { get; set; }
     public string OverallSuccessNote =
-        "整體成功率 = 每個目標步試一次全部中嘅聯合機率（各步機率相乘）；" +
-        "唔係重試到中嘅機率——重試睇平均次數同預期成本。機率來源：poe2db 權重計出或估計值（雙手劍／珠寶 poe2db 冇權重，係估計值），唔係官方權重。";
+        "整體成功率 = 每個目標步試一次全部中嘅聯合機率（各步按當時詞綴池計嘅機率相乘；" +
+        "每中一條，嗰個 family 就退出個池，下一步分母跟住縮）；" +
+        "唔係重試到中嘅機率——重試睇平均次數同預期成本。" +
+        "機率由該裝備類型前綴/後綴池計：poe2db 有權重用權重，冇權重（雙手劍／珠寶）假設每個 family 等機率，係估計值，唔係官方權重。";
 }
 
 internal static class Planner
@@ -287,6 +317,9 @@ internal static class Planner
             return r;
         }
         var missing = targets.ToList();
+        // v1.10: families on the item (plus each target as the plan assumes it
+        // hits) are excluded from later pools — mods never repeat.
+        var presentFamilies = s.PresentFamilies.ToList();
         int openP = s.OpenPrefix, openS = s.OpenSuffix;
         string rarity = s.Rarity;
 
@@ -354,7 +387,7 @@ internal static class Planner
         }
 
         double cumulative = 1.0; bool anyModelled = false;
-        foreach (var (mod, prob) in missing)
+        foreach (var (mod, fallbackProb) in missing)
         {
             bool isPrefix = mod.Side == "Prefix";
             int open = isPrefix ? openP : openS;
@@ -387,6 +420,13 @@ internal static class Planner
             // 食 Omen 指定邊係完全浪費（v1.5 修，Lam 捉到嘅 bug）。
             int otherOpen = isPrefix ? openS : openP;
             bool needOmen = otherOpen > 0;
+            // v1.10: pool-calculated probability replaces the fixed estimate
+            // whenever class/ilvl/family data allows; each assumed hit then
+            // leaves the pool for the next target.
+            var (prob, probDetail, probShort, targetFamily) = EffectiveProb(
+                s, mod, fallbackProb, presentFamilies, openP, openS, needOmen);
+            if (targetFamily is not null && !presentFamilies.Contains(targetFamily))
+                presentFamilies.Add(targetFamily);
             double pHit = Math.Clamp(prob, 0.1, 100) / 100.0;
             double expectedAttempts = 1.0 / pHit;
             double perAttempt = p.Exalted + (needOmen ? omenCost : 0);
@@ -400,17 +440,19 @@ internal static class Planner
                 (needOmen
                     ? $"兩邊都有空位，先食 Omen 鎖定只出{sideTw}，再用崇高石加詞。"
                     : $"{otherTw}已滿，崇高石只能加{sideTw}，唔使食 Omen，買咗係浪費。") +
-                $"Greater/Perfect 崇高石最低詞綴等級 35/50（件裝 ilvl 低過門檻用唔到），想避低階垃圾詞可考慮，貴啲；普通崇高石可以出任何 ilvl 容許嘅低階詞。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
+                $"Greater/Perfect 崇高石最低詞綴等級 35/50（件裝 ilvl 低過門檻用唔到），想避低階垃圾詞可考慮，貴啲；普通崇高石可以出任何 ilvl 容許嘅低階詞。單次成功率 {FormatPct(prob)}，平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。{probDetail}" +
                 (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : "") + " 累計到呢步（每個目標步試一次全部中）聯合機率見流程卡。 注意：崇高石失敗嗰次都會填滿一個空位，唔可以無限原地重試；預期成本係下限，未計滿位後無效/混沌救援成本，實際通常更高。",
                 prob, expected,
                 "出唔到想要：(1) 仲有空位→繼續 Exalt；(2) 滿位出垃圾→無效石移除（隨機，可能移除錯；配 Sinistral/Dextral Annulment 指定邊邊）；(3) 混沌石隨機移除一條再加新詞（配 Whittling 移除最低等級詞、配 Sinistral/Dextral Erasure 指定移除邊邊）；(4) 賣走止蝕買成品。每救一次成本都加，救之前對比成品價。",
                 needOmen ? (isPrefix ? "omen-sinistral" : "omen-dextral") : "exalted", false, expectedAttempts)
             {
                 FailProbPct = 100 - prob,
+                ProbDetail = probDetail,
+                ProbShort = probShort,
                 CumulativeSuccessPct = (cumulative *= Math.Clamp(prob, 0.1, 100) / 100.0) * 100,
                 FailOptions =
                 {
-                    new(FailKind.Retry, "仲有空位：繼續 Exalt", $"每次命中估計 {prob:0.#}%，失敗嗰次都會填一個空位，空位用晒就要救援或止蝕。",
+                    new(FailKind.Retry, "仲有空位：繼續 Exalt", $"每次成功率 {FormatPct(prob)}（出垃圾詞嗰次，嗰個 family 會退出個池，下一次成功率會升少少；但空位同時少一個），空位用晒就要救援或止蝕。",
                         needOmen ? new[] { "exalted", isPrefix ? "omen-sinistral" : "omen-dextral" } : new[] { "exalted" },
                         CostChaos: perAttempt > 0 ? perAttempt : null),
                     new(FailKind.Rescue, "滿位出垃圾：無效石指定邊救援",
@@ -469,6 +511,47 @@ internal static class Planner
         return r;
     }
 
+    /// <summary>
+    /// v1.10: probability for one target step. With class + ilvl + resolvable
+    /// family, compute from the real pool (present families excluded, Omen
+    /// locks the side; no Omen + both sides open = combined pool). Otherwise
+    /// fall back to the editable estimate and say so.
+    /// </summary>
+    internal static (double ProbPct, string Detail, string Short, string? Family) EffectiveProb(
+        CraftState s, CraftTarget mod, double fallbackProbPct,
+        IReadOnlyCollection<string> presentFamilies, int openP, int openS, bool lockSide)
+    {
+        if (s.ClassKey.Length > 0 && s.ItemLevel is { } ilvl)
+        {
+            string? family = AffixDb.ResolveTargetFamily(s.ClassKey, mod);
+            if (family is not null)
+            {
+                var calc = AffixDb.PoolProbability(s.ClassKey, ilvl, family,
+                    presentFamilies, openP, openS, lockSide);
+                if (calc is not null)
+                {
+                    string extra = "";
+                    // Greater/Perfect floors change the pool; show their rates too.
+                    foreach (var (label, floor) in new[] { ("Greater 崇高石（最低詞綴等級 35）", 35), ("Perfect 崇高石（最低詞綴等級 50）", 50) })
+                    {
+                        if (ilvl < floor) continue;
+                        var alt = AffixDb.PoolProbability(s.ClassKey, ilvl, family,
+                            presentFamilies, openP, openS, lockSide, floor);
+                        if (alt is not null)
+                            extra += $"改用{label}：{FormatPct(alt.ProbPct)}（池 {alt.PoolFamilies} 個 family）。";
+                    }
+                    string shortLine = calc.WeightsAvailable
+                        ? $"池：{calc.Numerator:0.#}÷{calc.Denominator:0.#} 權重（{calc.PoolFamilies} family，排除 {calc.ExcludedFamilies.Count}）"
+                        : $"池：{calc.Numerator:0.#}÷{calc.Denominator:0.#} family 等機率估計（排除 {calc.ExcludedFamilies.Count}）";
+                    return (calc.ProbPct, calc.Detail + extra, shortLine, family);
+                }
+            }
+        }
+        return (fallbackProbPct,
+            "（冇呢件裝嘅詞綴池數據／認唔到目標 family，用左邊手填估計機率，唔係池計算。）",
+            "手填估計（冇池數據）", null);
+    }
+
     // Monte Carlo: attempts to hit all targets sequentially, cost percentiles.
     // 空位逐步模擬：每完成一個目標填一格；Omen 只喺當時另一邊仲有空位先計成本。
     // v1.7 honesty: retries are modelled in-place with no full-slot rescue branch
@@ -486,12 +569,31 @@ internal static class Planner
             "Magic" => (s.TotalMods < 2 ? p.Augmentation : 0) + p.Regal,
             _ => 0,
         };
+        // v1.10: per-target probabilities follow the shrinking pool (each hit
+        // family leaves), same sequence the plan uses.
+        var seqProbs = new List<double>();
+        {
+            var present = s.PresentFamilies.ToList();
+            int oP = s.OpenPrefix, oS = s.OpenSuffix;
+            foreach (var (mod, prob) in targets)
+            {
+                bool isP = mod.Side == "Prefix";
+                if ((isP ? oP : oS) <= 0) { if (isP) oP++; else oS++; }
+                bool omen = (isP ? oS : oP) > 0;
+                var (eff, _, _, fam) = EffectiveProb(s, mod, prob, present, oP, oS, omen);
+                seqProbs.Add(eff);
+                if (fam is not null && !present.Contains(fam)) present.Add(fam);
+                if (isP) oP--; else oS--;
+            }
+        }
         for (int t = 0; t < trials; t++)
         {
             double cost = baseCost;
             int openP = s.OpenPrefix, openS = s.OpenSuffix;
-            foreach (var (mod, prob) in targets)
+            int ti = 0;
+            foreach (var (mod, _) in targets)
             {
+                double prob = seqProbs[ti++];
                 bool isPrefix = mod.Side == "Prefix";
                 if ((isPrefix ? openP : openS) <= 0)
                 {

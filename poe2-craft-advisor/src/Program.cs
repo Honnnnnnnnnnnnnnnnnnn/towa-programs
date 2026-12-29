@@ -96,14 +96,34 @@ internal sealed class MainForm : Form
         Margin = new Padding(0, 4, 0, 8),
     };
     private readonly Button _updateBtn = new();
+    // v1.9 互動逐步實作：左右共用同一個 session，永遠同步
+    private CraftSession? _session;
+    private bool _syncing;
+    private bool _ready;
+    private readonly Label _progressStatus = new() { AutoSize = true, Font = Theme.Caption, ForeColor = Theme.Text, MaximumSize = new Size(540, 0), Margin = new Padding(0, 0, 0, 8) };
+    private readonly Label _currentStep = new() { AutoSize = true, Font = Theme.BodyBold, ForeColor = Theme.Warning, MaximumSize = new Size(540, 0), Margin = new Padding(0, 0, 0, 8) };
+    private readonly ComboBox _actualAffix = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _actualSide = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly NumericUpDown _actualTier = Num(0, 10);
+    private readonly TextBox _actualValue = new();
+    private readonly TextBox _pasteUpdated = new() { Multiline = true, ScrollBars = ScrollBars.Vertical };
+    private readonly Label _progressLog = new() { AutoSize = true, Font = Theme.Caption, ForeColor = Theme.TextSecondary, MaximumSize = new Size(540, 0), Margin = new Padding(0, 4, 0, 0) };
+    private Button? _undoBtn;
+    private sealed record ActualOption(string Side, string Text, string Family, string Display)
+    { public override string ToString() => Display; }
     private UpdateManifest? _pendingUpdate;
+    // v1.11 路線模式 + 最近查到嘅成品最平價（太貴判斷用）
+    private readonly RadioButton _modeMax = new() { Text = "最大機率優先", Checked = true, AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
+    private readonly RadioButton _modeCost = new() { Text = "成本優先（最抵）", AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
+    private double? _cheapestFinished;
+    private RouteMode CurrentMode => _modeCost.Checked ? RouteMode.CostFirst : RouteMode.MaxChance;
     private string? _stagedBat;
 
     private static NumericUpDown Num(int min, int max) => new() { Minimum = min, Maximum = max };
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.8";
+        Text = "PoE2 做裝顧問 v1.11";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -137,6 +157,9 @@ internal sealed class MainForm : Form
         _status.Padding = new Padding(16, 0, 16, 0);
         root.Controls.Add(_status, 0, 2);
 
+        _ready = true;
+        EnsureSession();
+        RefreshProgressUI();
         ShowWelcome();
         Shown += async (_, _) =>
         {
@@ -159,7 +182,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.8｜失敗分支圖像化 · 成本下限標示 · 遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
+            Text = "v1.11｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -307,12 +330,63 @@ internal sealed class MainForm : Form
         StyleInput(_league); _league.Dock = DockStyle.Fill; _league.Height = 36;
         body2.Controls.Add(_league);
         stack.Controls.Add(card2);
+        // 手動設定改動（未開始實作時）即時同步 session + 右邊流程
+        _rarity.SelectedIndexChanged += (_, _) => OnManualStateChanged();
+        _openP.ValueChanged += (_, _) => OnManualStateChanged();
+        _openS.ValueChanged += (_, _) => OnManualStateChanged();
+        _totalMods.ValueChanged += (_, _) => OnManualStateChanged();
 
         // ③ 目標詞綴
-        var (card3, body3) = Card("③ 揀目標詞綴", "解析裝備後，只顯示該類型 + ilvl 可以 roll 嘅詞綴同最高可達 T 階（數據：poe2db.tw）。機率按 poe2db 權重計（冇權重數據嘅會標估計），可以改。件裝已有嘅詞會標「已有」。");
+        var (card3, body3) = Card("③ 揀目標詞綴", "解析裝備後，只顯示該類型 + ilvl 可以 roll 嘅詞綴同最高可達 T 階（數據：poe2db.tw）。機率按該類型前綴/後綴池計：已有詞綴同 group 唔會重覆出，會由池排除再重新歸一化；poe2db 有權重用權重，冇權重（雙手劍/珠寶）假設每個 family 等機率（估計）。表入面係鎖邊池機率，每步實際機率跟當時狀態喺右邊流程重算。件裝已有嘅詞會標「已有」。");
         StyleTargetsGrid();
         body3.Controls.Add(_targets);
         stack.Controls.Add(card3);
+
+        // ③b 實作進度（v1.9）：完成一步填實際詞綴，右邊流程即時同步重算
+        var (cardP, bodyP) = Card("實作進度（跟住做，左右同步）",
+            "跟右邊流程落材料之後，喺度填實際出嘅詞綴撳「確認呢步結果」：左邊狀態同右邊流程（下一步材料／成功率／失敗率／累計聯合／預期剩餘成本／失敗分支）會即時一齊更新。改③目標勾選／機率都即時重算。");
+        bodyP.Controls.Add(_progressStatus);
+        bodyP.Controls.Add(_currentStep);
+        bodyP.Controls.Add(Lbl("實際出嘅詞綴（下拉：該類型/ilvl 可 roll 嘅詞；或下面打實際數值文字）", secondary: true));
+        StyleInput(_actualAffix); _actualAffix.Dock = DockStyle.Fill; _actualAffix.Height = 36;
+        _actualAffix.SelectedIndexChanged += (_, _) =>
+        {
+            if (_actualAffix.SelectedItem is ActualOption o)
+                _actualSide.SelectedItem = o.Side == "Prefix" ? "前綴" : "後綴";
+        };
+        bodyP.Controls.Add(_actualAffix);
+        var prow2 = Row();
+        _actualSide.Items.AddRange(new object[] { "前綴", "後綴" });
+        _actualSide.SelectedItem = "前綴";
+        _actualSide.Width = 96; _actualSide.Height = 36; StyleInput(_actualSide);
+        prow2.Controls.Add(_actualSide);
+        var tierLbl = Lbl("Tier（0=唔填）"); tierLbl.Margin = new Padding(8, 8, 4, 8);
+        prow2.Controls.Add(tierLbl);
+        _actualTier.Width = 64; _actualTier.Height = 36; StyleInput(_actualTier);
+        prow2.Controls.Add(_actualTier);
+        bodyP.Controls.Add(prow2);
+        bodyP.Controls.Add(Lbl("實際數值文字（可選，填咗以呢個為準，例如：物理傷害提高 160%）", secondary: true));
+        StyleInput(_actualValue); _actualValue.Dock = DockStyle.Fill; _actualValue.Height = 36;
+        bodyP.Controls.Add(_actualValue);
+        var brow = Row();
+        var confirmBtn = Btn("確認呢步結果", primary: true);
+        confirmBtn.Click += (_, _) => ConfirmStepResult();
+        _undoBtn = Btn("復原一步");
+        _undoBtn.Click += (_, _) => UndoStep();
+        var resetBtn = Btn("重置進度");
+        resetBtn.Click += (_, _) => ResetProgress();
+        brow.Controls.Add(confirmBtn);
+        brow.Controls.Add(_undoBtn);
+        brow.Controls.Add(resetBtn);
+        bodyP.Controls.Add(brow);
+        bodyP.Controls.Add(Lbl("或者：貼上更新後裝備文字（Ctrl+Alt+C）成個狀態同步", secondary: true));
+        StyleInput(_pasteUpdated); _pasteUpdated.Height = 72; _pasteUpdated.Dock = DockStyle.Fill;
+        bodyP.Controls.Add(_pasteUpdated);
+        var syncBtn = Btn("貼上更新後裝備並同步");
+        syncBtn.Click += (_, _) => SyncFromPastedItem();
+        bodyP.Controls.Add(syncBtn);
+        bodyP.Controls.Add(_progressLog);
+        stack.Controls.Add(cardP);
 
         // ④ 貨幣價格
         var (card4, body4) = Card("④ 材料價格（自動查，chaos 等值）", "撳「自動查材料價」即刻查貨幣/Omen/Essence/Bone 價填入，唔使自己輸入；查完想改就直接改格仔（手動覆寫）。" + MaterialPrices.PriceSourceNote);
@@ -324,6 +398,13 @@ internal sealed class MainForm : Form
         PriceBox("divine", "神聖石", prow, "divine"); PriceBox("essence", "Essence(Greater Body 代表)", prow, "essence");
         PriceBox("boneRib", "Bone 肋骨(Preserved)", prow, "desecrated"); PriceBox("boneJawbone", "Bone 顎骨(Preserved)", prow, "bone-jawbone");
         PriceBox("boneCollarbone", "Bone 鎖骨(Preserved)", prow, "bone-collarbone");
+        PriceBox("greaterExalted", "Greater 崇高石", prow, "exalted-greater"); PriceBox("perfectExalted", "Perfect 崇高石", prow, "exalted-perfect");
+        PriceBox("omenHomo", "Homogenising Omen", prow); PriceBox("omenNecro", "Necromancy Omen", prow);
+        PriceBox("omenEchoes", "Abyssal Echoes Omen", prow); PriceBox("omenLight", "Light Omen", prow, "omen-light");
+        PriceBox("omenErasure", "Erasure Omen", prow, "omen-sinistral-erasure");
+        PriceBox("perfectEssence", "Perfect Essence", prow, "essence-perfect"); PriceBox("fracturing", "Fracturing Orb", prow, "fracturing");
+        PriceBox("forgemarkGreater", "Greater Forgemark材料", prow); PriceBox("forgemarkPerfect", "Perfect Forgemark材料", prow);
+        PriceBox("baseItem", "同底材一件價(三合一)", prow); PriceBox("boneAncient", "Ancient Bone", prow, "desecrated");
         PriceBox("divineInChaos", "1 Divine = ? chaos", prow);
         PriceBox("exaltedInChaos", "1 Exalted = ? chaos", prow);
         body4.Controls.Add(prow);
@@ -393,8 +474,14 @@ internal sealed class MainForm : Form
         _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "詞綴（最高可達階數值）", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, ReadOnly = true });
         _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "T階", Width = 96, ReadOnly = true });
         _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "邊", Width = 56, ReadOnly = true });
-        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "機率 %", Width = 88 });
+        _targets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "池機率 %", Width = 88 });
         FillLegacyTargets();
+        // 勾選即時提交 + 改目標/機率即時重算（左右同步）
+        _targets.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (_targets.IsCurrentCellDirty) _targets.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+        _targets.CellValueChanged += (_, _) => OnTargetsChanged();
     }
 
     private void PriceBox(string key, string label, FlowLayoutPanel parent, string? iconId = null)
@@ -437,11 +524,17 @@ internal sealed class MainForm : Form
         wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
         panel.Controls.Add(wrap);
 
-        wrap.Controls.Add(new Label
+        var titleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 8) };
+        titleRow.Controls.Add(new Label
         {
-            Text = "解析結果／計劃／比價", Font = Theme.Subtitle, ForeColor = Theme.Text,
-            AutoSize = true, Margin = new Padding(0, 0, 0, 8),
-        }, 0, 0);
+            Text = "解析結果／計劃／比價　路線模式：", Font = Theme.Subtitle, ForeColor = Theme.Text,
+            AutoSize = true, Margin = new Padding(0, 0, 8, 0),
+        });
+        _modeMax.CheckedChanged += (_, _) => { if (_ready && _modeMax.Checked) ShowPlan(); };
+        _modeCost.CheckedChanged += (_, _) => { if (_ready && _modeCost.Checked) ShowPlan(); };
+        titleRow.Controls.Add(_modeMax);
+        titleRow.Controls.Add(_modeCost);
+        wrap.Controls.Add(titleRow, 0, 0);
 
         // 警告/成功橫額：顏色 + 圖示文字，唔只靠顏色傳達
         _banner.Dock = DockStyle.Fill;
@@ -485,11 +578,12 @@ internal sealed class MainForm : Form
             "點用\n\n" +
             "1. 貼上裝備文字解析（或由剪貼簿貼上）\n" +
             "2. 揀目標詞綴\n" +
-            "3. 撳「一鍵：自動查價＋計劃＋成品對比」（材料價自動查，唔使輸入）\n\n" +
+            "3. 撳「一鍵：自動查價＋計劃＋成品對比」（材料價自動查，唔使輸入）\n" +
+            "4. 跟住做：每完成一步，喺左邊「實作進度」填實際出嘅詞綴確認（或貼上更新後裝備），右邊流程同成功/失敗率即時同步更新；填錯可復原一步。\n\n" +
             "計劃會一步一步講：下一步用咩、估計機率、預期成本、出唔到點救。\n" +
             "「查成品價並對比」會查官方交易 instant buyout 成品，預期成本貴過成品會出紅色警告叫你直接買。\n\n" +
             "限制（老實講）：\n" +
-            "• 機率係估計值，唔係官方權重（官方冇公開完整權重），可以自己改。\n" +
+            "• 成功率按詞綴池計：該類型前綴/後綴池、ilvl 可 roll Tier、已有詞綴同 group 排除（唔會重覆出）、Omen 鎖邊（冇 Omen 兩邊開就合併池）。poe2db 有權重用權重；冇權重（雙手劍/珠寶）假設每個 family 等機率，係估計，唔係官方權重。冇池數據先用手填估計。\n" +
             "• 詞綴數據來自 poe2db.tw（2026-12-29）：手套/頭/身/鞋/腰帶/戒指/項鍊/雙手劍/珠寶，按類型+ilvl 篩選。\n" +
             "• 材料價自動查：" + MaterialPrices.PriceSourceNote + "成品用官方交易 instant buyout。查唔到會講明未計，可手動填。\n" +
             "• 預期成本／模擬 p90 係" + Planner.CostDisclaimer + "\n" +
@@ -505,6 +599,7 @@ internal sealed class MainForm : Form
             return;
         }
         _item = ItemParser.Parse(_paste.Text);
+        _syncing = true;
         var (maxP, maxS) = _item.SlotCaps();
         if (_rarity.Items.Contains(_item.Rarity)) _rarity.SelectedItem = _item.Rarity;
         if (_item.HasSideInfo)
@@ -527,8 +622,13 @@ internal sealed class MainForm : Form
         foreach (var m in _item.Mods)
             sb.AppendLine($"[{m.Kind}{(m.Tier is null ? "" : $" T{m.Tier}")}] {m.Text}");
         sb.AppendLine("\n" + RefreshTargets(_item));
-        sb.AppendLine("下一步：揀目標詞綴，撳「一鍵：自動查價＋計劃＋成品對比」。");
+        _syncing = false;
+        // v1.9：解析即建立實作 session，左邊進度同右邊流程同步
+        _session = CraftSession.FromItem(_item, SelectedTargets());
+        RefreshProgressUI();
+        sb.AppendLine("下一步：揀目標詞綴，撳「一鍵：自動查價＋計劃＋成品對比」；跟住做嗰陣喺「實作進度」填實際出嘅詞，右邊即時更新。");
         _output.Text = sb.ToString();
+        RenderPlanFlow(CurrentPlan());
         if (_item.Corrupted) ShowBanner("⚠ 件裝已汙染，唔可以再改詞綴。", isError: true);
         else HideBanner();
         SetStatus($"已解析 {_item.Name}：前綴空 {Math.Max(0, maxP - _item.PrefixCount)}、後綴空 {Math.Max(0, maxS - _item.SuffixCount)}。");
@@ -578,13 +678,207 @@ internal sealed class MainForm : Form
             string prob = o.ProbPct is null ? "5" : o.ProbPct.Value.ToString("0.##");
             int i = _targets.Rows.Add(false, name, o.TierLabel, o.Family.Side == "Prefix" ? "前綴" : "後綴", prob);
             _targets.Rows[i].Tag = new CraftTarget(
-                o.DisplayText, o.Family.Side, "",
-                o.ProbPct is null ? "poe2db 冇呢類權重數據，機率係估計值可改" : $"poe2db 權重機率；可達 {o.ReachableTiers} 階，最高 {o.TierLabel}");
+                o.DisplayText, o.Family.Side, "", Family: o.Family.Family, Note:
+                AffixDb.Classes[key].WeightsAvailable
+                    ? $"poe2db 權重池機率；可達 {o.ReachableTiers} 階，最高 {o.TierLabel}"
+                    : $"poe2db 冇呢類權重，池內 family 等機率估計；可達 {o.ReachableTiers} 階，最高 {o.TierLabel}");
             if (o.AlreadyOnItem)
                 _targets.Rows[i].DefaultCellStyle.ForeColor = Theme.TextSecondary;
         }
         var cls = AffixDb.Classes[key];
         return $"目標清單已按 {cls.NameTw}（{key}）ilvl {item.ItemLevel} 篩選：{options.Count} 條可 roll 詞綴（數據 poe2db.tw）。";
+    }
+
+
+    // ---------- v1.9 互動逐步實作（左右同步） ----------
+    private CraftSession EnsureSession()
+    {
+        if (_session is not null) return _session;
+        _session = _item is not null
+            ? CraftSession.FromItem(_item, SelectedTargets())
+            : SessionFromManual();
+        return _session;
+    }
+
+    private CraftSession SessionFromManual()
+    {
+        string rarity = _rarity.SelectedItem?.ToString() ?? "Rare";
+        int cap = rarity switch { "Magic" => 1, "Rare" => 3, _ => 0 };
+        int presentP = Math.Clamp(cap - (int)_openP.Value, 0, cap);
+        int presentS = Math.Clamp(cap - (int)_openS.Value, 0, cap);
+        var mods = new List<SessionMod>();
+        for (int i = 0; i < presentP; i++) mods.Add(new SessionMod("Prefix", "（已有前綴，未填內容）"));
+        for (int i = 0; i < presentS; i++) mods.Add(new SessionMod("Suffix", "（已有後綴，未填內容）"));
+        return new CraftSession(rarity, (int)_openP.Value, (int)_openS.Value, mods,
+            SelectedTargets(), _item?.Corrupted ?? false);
+    }
+
+    private void OnManualStateChanged()
+    {
+        if (!_ready || _syncing) return;
+        if (_session is not null && _session.Log.Count > 0) return; // 實作中以 session 為準
+        _session = _item is not null && _item.HasSideInfo
+            ? CraftSession.FromItem(_item, SelectedTargets()) : SessionFromManual();
+        RefreshProgressUI();
+        ShowPlan();
+    }
+
+    private void OnTargetsChanged()
+    {
+        if (!_ready || _syncing) return;
+        EnsureSession().SyncTargets(SelectedTargets());
+        RefreshProgressUI();
+        ShowPlan();
+    }
+
+    private void SyncManualFromSession()
+    {
+        if (_session is null) return;
+        _syncing = true;
+        try
+        {
+            if (_rarity.Items.Contains(_session.Rarity)) _rarity.SelectedItem = _session.Rarity;
+            _openP.Value = Math.Clamp(_session.OpenPrefix, 0, 3);
+            _openS.Value = Math.Clamp(_session.OpenSuffix, 0, 3);
+            _totalMods.Value = Math.Clamp(_session.TotalMods, 0, 6);
+        }
+        finally { _syncing = false; }
+    }
+
+    private void RefreshProgressUI()
+    {
+        var session = EnsureSession();
+        _progressStatus.Text = session.StatusSummary();
+        var plan = session.CurrentPlan(Prices());
+        var step = plan.Steps.FirstOrDefault(st => !st.Optional);
+        _currentStep.Text = session.AllTargetsDone
+            ? "✓ 目標全部達成，唔使再落材料。"
+            : step is null
+                ? "▶ 而家做呢步：未揀目標詞綴（喺③勾選），或者先解析裝備。"
+                : $"▶ 而家做呢步：{step.Title}" +
+                  (step.ProbPct is { } pp ? $"｜單次成功 {Planner.FormatPct(pp)}" : "") +
+                  (step.FailProbPct is { } fp ? $"｜失敗 {Planner.FormatPct(fp)}" : "") +
+                  (plan.OverallSuccessPct is { } ov ? $"｜剩餘計劃一次過成功 {Planner.FormatPct(ov)}" : "") +
+                  $"｜預期剩餘成本約 {plan.TotalExpectedChaos:0.#} chaos（下限）";
+        _progressLog.Text = session.Log.Count == 0
+            ? "實作記錄：（未開始）"
+            : "實作記錄：\n" + string.Join("\n", session.Log.Select(l =>
+                $"  {(l.HitTarget ? "✓" : "✗")} 第{l.StepNo}步 {l.Action} → {l.ResultText}（{l.Note}）"));
+        if (_undoBtn is not null) _undoBtn.Enabled = session.CanUndo;
+        // 目標表已達成行轉綠，左右一眼對得上
+        foreach (DataGridViewRow row in _targets.Rows)
+        {
+            if (row.Tag is CraftTarget mod)
+            {
+                bool done = session.Targets.Any(t => t.Done &&
+                    ((t.Mod.Family.Length > 0 && t.Mod.Family == mod.Family) || t.Mod.Name == mod.Name));
+                row.DefaultCellStyle.ForeColor = done ? Theme.Success : Theme.Text;
+            }
+        }
+        FillActualAffixOptions(session);
+    }
+
+    private void FillActualAffixOptions(CraftSession session)
+    {
+        var selected = _actualAffix.SelectedItem as ActualOption;
+        _actualAffix.Items.Clear();
+        var options = new List<ActualOption>();
+        string? key = _item is not null ? AffixDb.ClassKeyFor(_item) : null;
+        if (key is not null && _item?.ItemLevel is { } ilvl)
+        {
+            var presentFamilies = session.PresentMods.Select(m => m.Family).Where(f => f.Length > 0).ToHashSet();
+            foreach (var o in AffixDb.OptionsFor(key, ilvl, null))
+            {
+                if (presentFamilies.Contains(o.Family.Family)) continue;
+                string sideTw = o.Family.Side == "Prefix" ? "前綴" : "後綴";
+                options.Add(new ActualOption(o.Family.Side, o.DisplayText, o.Family.Family,
+                    $"[{sideTw} {o.TierLabel}] {o.DisplayText}"));
+            }
+        }
+        else
+        {
+            foreach (var t in Catalog.Targets)
+                options.Add(new ActualOption(t.Side, t.Name, "",
+                    $"[{(t.Side == "Prefix" ? "前綴" : "後綴")}] {t.Name}"));
+        }
+        foreach (var o in options) _actualAffix.Items.Add(o);
+        if (selected is not null)
+        {
+            int idx = options.FindIndex(o => o.Display == selected.Display);
+            if (idx >= 0) _actualAffix.SelectedIndex = idx;
+        }
+    }
+
+    private void ConfirmStepResult()
+    {
+        var session = EnsureSession();
+        var option = _actualAffix.SelectedItem as ActualOption;
+        string side = _actualSide.SelectedItem?.ToString() == "後綴" ? "Suffix" : "Prefix";
+        string text = _actualValue.Text.Trim();
+        string family = "";
+        if (text.Length == 0 && option is not null) { text = option.Text; side = option.Side; family = option.Family; }
+        else if (option is not null && option.Side == side) family = option.Family;
+        int? tier = _actualTier.Value > 0 ? (int)_actualTier.Value : null;
+        var step = session.CurrentStep(Prices());
+        string action = step is not null ? MaterialCatalog.Label(step.MaterialId) : "落材料";
+        string? error = session.ApplyResult(side, text, tier, family, action);
+        if (error is not null)
+        {
+            SetStatus(error, warn: true);
+            ShowBanner("⚠ " + error, isError: true);
+            return;
+        }
+        _actualValue.Text = "";
+        _actualTier.Value = 0;
+        SyncManualFromSession();
+        RefreshProgressUI();
+        ShowPlan();
+        var last = session.Log[^1];
+        SetStatus(last.HitTarget
+            ? $"✓ 第{last.StepNo}步中目標！右邊流程已更新下一步。"
+            : $"✗ 第{last.StepNo}步唔係目標詞，右邊流程已按新狀態更新（救援/止蝕睇失敗分支）。",
+            warn: !last.HitTarget);
+    }
+
+    private void UndoStep()
+    {
+        var session = EnsureSession();
+        if (!session.Undo()) { SetStatus("冇得復原：未有實作記錄。", warn: true); return; }
+        SyncManualFromSession();
+        RefreshProgressUI();
+        ShowPlan();
+        SetStatus("已復原一步，左右狀態已同步返上一步。");
+    }
+
+    private void ResetProgress()
+    {
+        var session = EnsureSession();
+        session.Reset();
+        session.SyncTargets(SelectedTargets());
+        SyncManualFromSession();
+        RefreshProgressUI();
+        ShowPlan();
+        SetStatus("實作進度已重置，右邊流程返去第一步。");
+    }
+
+    private void SyncFromPastedItem()
+    {
+        string text = _pasteUpdated.Text.Trim();
+        if (text.Length == 0 && Clipboard.ContainsText()) text = Clipboard.GetText();
+        if (text.Length == 0)
+        {
+            SetStatus("未貼更新後裝備文字：遊戲 Ctrl+Alt+C 後貼入嚟，或者直接撳同步用剪貼簿。", warn: true);
+            return;
+        }
+        var parsed = ItemParser.Parse(text);
+        var session = EnsureSession();
+        string? error = session.ApplyParsedItem(parsed);
+        if (error is not null) { SetStatus(error, warn: true); ShowBanner("⚠ " + error, isError: true); return; }
+        _item = parsed;
+        SyncManualFromSession();
+        RefreshProgressUI();
+        ShowPlan();
+        SetStatus("✓ 已用貼上裝備同步狀態，右邊流程已更新。");
     }
 
     private CurrencyPrices Prices()
@@ -597,28 +891,66 @@ internal sealed class MainForm : Form
             OmenSinistral = Get("omenSin"), OmenDextral = Get("omenDex"),
             OmenWhittling = Get("whittling"), Essence = Get("essence"),
             BoneRib = Get("boneRib"), BoneJawbone = Get("boneJawbone"), BoneCollarbone = Get("boneCollarbone"),
+            GreaterExalted = Get("greaterExalted"), PerfectExalted = Get("perfectExalted"),
+            OmenHomogenising = Get("omenHomo"), OmenNecromancy = Get("omenNecro"),
+            OmenEchoes = Get("omenEchoes"), OmenLight = Get("omenLight"), OmenErasure = Get("omenErasure"),
+            PerfectEssence = Get("perfectEssence"), Fracturing = Get("fracturing"),
+            ForgemarkGreater = Get("forgemarkGreater"), ForgemarkPerfect = Get("forgemarkPerfect"),
+            BaseItem = Get("baseItem"), BoneAncient = Get("boneAncient"),
             DivineInChaos = Get("divineInChaos"), ExaltedInChaos = Get("exaltedInChaos"),
         };
     }
 
-    private CraftState State() => new()
-    {
-        Rarity = _rarity.SelectedItem?.ToString() ?? "Rare",
-        OpenPrefix = (int)_openP.Value,
-        OpenSuffix = (int)_openS.Value,
-        TotalMods = (int)_totalMods.Value,
-        Corrupted = _item?.Corrupted ?? false,
-    };
+    private CraftState State() => EnsureSession().ToCraftState();
 
-    private PlanResult CurrentPlan() => Planner.Build(State(), SelectedTargets(), Prices());
+    private PlanResult CurrentPlan() => EnsureSession().CurrentPlan(Prices());
+
+    /// <summary>v1.11: 下一個未達成目標嘅候選路線（填一步結果後自動重算）。</summary>
+    private RouteComparison? CurrentRoutes()
+    {
+        var session = EnsureSession();
+        var next = session.RemainingTargets.FirstOrDefault();
+        if (next is null) return null;
+        return RoutePlanner.Compare(session.ToCraftState(), next.Mod, next.ProbPct,
+            Prices(), CurrentMode, _cheapestFinished);
+    }
 
     private void ShowPlan()
     {
         HideBanner();
         var plan = CurrentPlan();
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("=== 一步一步做裝計劃 ===\n");
+        var session = EnsureSession();
+        sb.AppendLine("=== 一步一步做裝計劃（左右同步）===\n");
+        sb.AppendLine(session.StatusSummary());
+        if (session.Log.Count > 0)
+        {
+            sb.AppendLine("已完成步驟：");
+            foreach (var l in session.Log)
+                sb.AppendLine($"  {(l.HitTarget ? "✓" : "✗")} 第{l.StepNo}步 {l.Action} → {l.ResultText}（{l.Note}）");
+        }
+        if (session.AllTargetsDone) sb.AppendLine("✓ 目標全部達成，唔使再落材料。");
+        sb.AppendLine();
         foreach (var w in plan.Warnings) sb.AppendLine("⚠ " + w + "\n");
+        var routeCmp = CurrentRoutes();
+        if (routeCmp is not null)
+        {
+            sb.AppendLine("=== 下一步候選路線比較（成功率/預期成本/成本備注）===");
+            sb.AppendLine(routeCmp.Summary);
+            foreach (var r in routeCmp.Routes)
+            {
+                string tag = (ReferenceEquals(r, routeCmp.Recommended) ? "★首選 " : "")
+                    + (r.IsMaxChance ? "[最高成功率] " : "") + (r.IsBestValue ? "[最抵] " : "")
+                    + (r.TooExpensive ? "[太貴，唔建議用] " : "");
+                sb.AppendLine($"{tag}{r.Name}｜成功率 {(r.SuccessPct is { } rp ? Planner.FormatPct(rp) : "—")}" +
+                    $"｜一次成本 {(r.AttemptCostChaos is { } ac ? ac.ToString("0.###") + " chaos" : "未計")}" +
+                    $"｜預期成本 {(r.ExpectedCostChaos is { } ec ? ec.ToString("0.#") + " chaos" : "未計")}");
+                sb.AppendLine("   風險：" + r.Risk);
+                sb.AppendLine("   " + r.Detail);
+                sb.AppendLine("   " + r.CostNote);
+            }
+            sb.AppendLine();
+        }
         int n = 1;
         foreach (var step in plan.Steps)
         {
@@ -629,6 +961,7 @@ internal sealed class MainForm : Form
                     (step.ExpectedAttempts > 1.05 ? $"，平均試 {step.ExpectedAttempts:0.#} 次" : "") +
                     (step.FailProbPct is { } fp2 ? $"，失敗率 {Planner.FormatPct(fp2)}" : "") +
                     (step.CumulativeSuccessPct is { } cum2 ? $"，累計到呢步聯合成功率 {Planner.FormatPct(cum2)}" : ""));
+            if (step.ProbDetail.Length > 0) sb.AppendLine("   " + step.ProbDetail);
             if (step.ExpectedCostChaos > 0)
                 sb.AppendLine(step.Optional
                     ? $"   可選步驟成本：約 {step.ExpectedCostChaos:0.#} chaos 等值（未計入總預期成本）"
@@ -640,33 +973,33 @@ internal sealed class MainForm : Form
                     (fo.CostChaos is { } fc ? $" 約 {fc:0.###} chaos／次" : ""));
             sb.AppendLine();
         }
-        sb.AppendLine($"總預期成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（期望值，運氣差可以貴好多）");
+        sb.AppendLine($"預期剩餘成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（期望值，運氣差可以貴好多）");
         if (plan.OverallSuccessPct is { } overallPct)
             sb.AppendLine($"成個計劃一次過成功率：{Planner.FormatPct(overallPct)}。{plan.OverallSuccessNote}");
         sb.AppendLine(Planner.CostDisclaimer);
         sb.AppendLine("撳「查成品價並對比」對比市場成品，貴過成品就唔好做。");
         _output.Text = sb.ToString();
         RenderPlanFlow(plan);
-        SetStatus($"計劃已產生：{plan.Steps.Count} 步，總預期成本約 {plan.TotalExpectedChaos:0.#} chaos 等值。");
+        SetStatus($"計劃已更新：剩 {plan.Steps.Count(st => !st.Optional)} 步，預期剩餘成本約 {plan.TotalExpectedChaos:0.#} chaos 等值。");
     }
 
     private void ShowSimulation()
     {
         HideBanner();
-        var targets = SelectedTargets();
+        var targets = EnsureSession().RemainingTargets.Select(t => (t.Mod, t.ProbPct)).ToList();
         if (targets.Count == 0)
         {
-            SetStatus("未揀目標詞綴（或者件裝已經有齊）：喺③勾選目標先。", warn: true);
+            SetStatus("未揀目標詞綴（或者目標已經達成）：喺③勾選目標先。", warn: true);
             return;
         }
         var (median, p90, mean) = Planner.SimulateCost(State(), targets, Prices());
         _output.Text =
-            "=== 成本模擬（20,000 次，按你填嘅估計機率同貨幣價；下限估計）===\n\n" +
+            "=== 成本模擬（20,000 次，按詞綴池機率同貨幣價；下限估計）===\n\n" +
             $"中位數成本：約 {median:0.#} chaos（下限）\n" +
             $"平均成本：約 {mean:0.#} chaos（下限）\n" +
             $"90% 情況唔超過：約 {p90:0.#} chaos（下限 p90；即係模型入面 10% 機會貴過呢個數，實際因救援成本只會更高）\n\n" +
             Planner.CostDisclaimer + "\n" +
-            "提醒：模擬假設失敗可以原地重試，冇模擬滿位救援分支，所以 p90 偏低；機率係估計值，結果只供參考；貨幣價未填會顯示 0。";
+            "提醒：模擬假設失敗可以原地重試，冇模擬滿位救援分支，所以 p90 偏低；冇權重嘅類型機率係等 family 估計，結果只供參考；貨幣價未填會顯示 0。";
         SetStatus("成本模擬完成。");
     }
 
@@ -707,6 +1040,7 @@ internal sealed class MainForm : Form
             sb.AppendLine($"\n共 {result.Total} 件符合上架（顯示頭 {result.Listings.Count} 件）。");
             sb.AppendLine($"你嘅預期做裝成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（下限估計）");
             sb.AppendLine(Planner.CostDisclaimer);
+            _cheapestFinished = cheapestChaos; // 路線太貴判斷用，之後重算計劃會用
             string verdict = Planner.CompareVerdict(plan.TotalExpectedChaos, cheapestChaos);
             sb.AppendLine(verdict);
             _output.Text = sb.ToString();
@@ -755,6 +1089,10 @@ internal sealed class MainForm : Form
             Set("omenSin", "omen-sinistral"); Set("omenDex", "omen-dextral");
             Set("whittling", "omen-whittling"); Set("essence", "essence");
             Set("boneRib", "bone-rib"); Set("boneJawbone", "bone-jawbone"); Set("boneCollarbone", "bone-collarbone");
+            Set("greaterExalted", "greater-exalted"); Set("perfectExalted", "perfect-exalted");
+            Set("omenHomo", "omen-homogenising"); Set("omenNecro", "omen-necromancy");
+            Set("omenEchoes", "omen-echoes"); Set("omenLight", "omen-light"); Set("omenErasure", "omen-erasure");
+            Set("perfectEssence", "perfect-essence"); Set("fracturing", "fracturing");
             if (_prices.TryGetValue("divineInChaos", out var d)) d.Text = r.DivineInChaos.ToString("0.##");
             if (_prices.TryGetValue("exaltedInChaos", out var e)) e.Text = r.ExaltedInChaos.ToString("0.####");
             _priceSource.Text = $"材料價：自動查於 {r.FetchedAt:HH:mm}，chaos 等值。{MaterialPrices.PriceSourceNote}";
@@ -803,6 +1141,83 @@ internal sealed class MainForm : Form
         int smallIcon = (int)(30 * scale);
         int failIcon = (int)(36 * scale);
         int cardW = (int)(252 * scale);
+        // v1.9 已完成步打勾卡（同左欄記錄一致）
+        if (_session is not null)
+            foreach (var log in _session.Log)
+            {
+                var doneCard = new GoldPanel
+                {
+                    Width = cardW, AutoSize = true, BackColor = Theme.SuccessBg,
+                    BorderColor = log.HitTarget ? Theme.Success : Theme.Warning, TopAccent = true,
+                    Margin = new Padding(4), Padding = new Padding(12),
+                };
+                var dl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true, BackColor = Theme.SuccessBg };
+                dl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                dl.Controls.Add(new Label
+                {
+                    Text = $"{(log.HitTarget ? "✓" : "✗")} 已完成第{log.StepNo}步：{log.Action}",
+                    Font = Theme.BodyBold, ForeColor = log.HitTarget ? Theme.Success : Theme.Warning,
+                    AutoSize = true, MaximumSize = new Size(cardW - (int)(24 * scale), 0), Margin = new Padding(0, 0, 0, 4),
+                });
+                dl.Controls.Add(new Label
+                {
+                    Text = log.ResultText + "\n" + log.Note, Font = Theme.Caption, ForeColor = Theme.Text,
+                    AutoSize = true, MaximumSize = new Size(cardW - (int)(24 * scale), 0), Margin = new Padding(0),
+                });
+                doneCard.Controls.Add(dl);
+                _planFlow.Controls.Add(doneCard);
+                _planFlow.Controls.Add(new Label
+                {
+                    Text = "→", Font = new Font(Theme.FontName, 14f, FontStyle.Bold),
+                    ForeColor = Theme.Success, AutoSize = true, Margin = new Padding(2, 40, 2, 0),
+                });
+            }
+        // v1.11 路線比較卡（下一步）：成功率/預期成本/太貴備注，首選綠框
+        if (CurrentRoutes() is { } routeCmp)
+        {
+            foreach (var r in routeCmp.Routes.Where(r => r.SuccessPct is not null))
+            {
+                var rc = new GoldPanel
+                {
+                    Width = cardW, AutoSize = true, BackColor = Theme.Raised, TopAccent = true,
+                    BorderColor = r.TooExpensive ? Theme.Error
+                        : ReferenceEquals(r, routeCmp.Recommended) ? Theme.Success : Theme.Border,
+                    Margin = new Padding(4), Padding = new Padding(10),
+                };
+                var rl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true, BackColor = Theme.Raised };
+                rl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+                foreach (var iconId in r.IconIds.Take(2))
+                    if (LoadIcon(iconId) is { } rimg)
+                        head.Controls.Add(new PictureBox { Image = rimg, SizeMode = PictureBoxSizeMode.Zoom,
+                            Width = failIcon, Height = failIcon, Margin = new Padding(0, 0, 4, 0) });
+                head.Controls.Add(new Label
+                {
+                    Text = (ReferenceEquals(r, routeCmp.Recommended) ? "★首選 " : "")
+                        + (r.IsMaxChance ? "[最高成功率] " : "") + (r.IsBestValue ? "[最抵] " : "")
+                        + (r.TooExpensive ? "[太貴，唔建議用] " : "") + r.Name,
+                    Font = Theme.BodyBold, ForeColor = r.TooExpensive ? Theme.Error : Theme.Text,
+                    AutoSize = true, MaximumSize = new Size(cardW - (int)(70 * scale), 0),
+                });
+                rl.Controls.Add(head);
+                rl.Controls.Add(new Label
+                {
+                    Text = $"✓ 成功率 {Planner.FormatPct(r.SuccessPct!.Value)}｜預期成本 " +
+                        (r.ExpectedCostChaos is { } ec ? $"約 {ec:0.#} chaos" : "未計（價未知）"),
+                    Font = Theme.Caption, ForeColor = Theme.Warning, AutoSize = true,
+                    MaximumSize = new Size(cardW - (int)(20 * scale), 0), Margin = new Padding(0, 0, 0, 4),
+                });
+                rl.Controls.Add(new Label
+                {
+                    Text = r.CostNote, Font = Theme.Caption,
+                    ForeColor = r.TooExpensive ? Theme.Error : Theme.TextSecondary, AutoSize = true,
+                    MaximumSize = new Size(cardW - (int)(20 * scale), 0), Margin = new Padding(0),
+                });
+                rc.Controls.Add(rl);
+                _planFlow.Controls.Add(rc);
+            }
+        }
+        var currentStep = plan.Steps.FirstOrDefault(st => !st.Optional);
         int n = 1;
         foreach (var step in plan.Steps)
         {
@@ -825,15 +1240,17 @@ internal sealed class MainForm : Form
 
             var card = new GoldPanel
             {
-                Width = cardW, Height = (int)(196 * scale),
+                Width = cardW, Height = (int)(228 * scale),
                 BackColor = Theme.Raised, Margin = new Padding(0),
                 Padding = new Padding(10), TopAccent = !step.Optional,
-                BorderColor = step.Optional ? Theme.Border : Theme.Accent,
+                BorderColor = ReferenceEquals(step, currentStep) ? Theme.Success
+                    : step.Optional ? Theme.Border : Theme.Accent,
             };
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = Theme.Raised };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Theme.Raised };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, iconSize + 4));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, smallIcon + 18));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -888,7 +1305,9 @@ internal sealed class MainForm : Form
 
             layout.Controls.Add(new Label
             {
-                Text = step.Title, Font = Theme.Caption, ForeColor = Theme.Text, Dock = DockStyle.Fill,
+                Text = (ReferenceEquals(step, currentStep) ? "▶ 而家做呢步：" : "") + step.Title,
+                Font = Theme.Caption, ForeColor = ReferenceEquals(step, currentStep) ? Theme.Success : Theme.Text,
+                Dock = DockStyle.Fill,
                 AutoEllipsis = true,
             }, 0, 2);
             string meta = (step.ProbPct is null ? "" : $"✓ 單次成功 {Planner.FormatPct(step.ProbPct.Value)}｜") +
@@ -901,10 +1320,15 @@ internal sealed class MainForm : Form
             }, 0, 3);
             layout.Controls.Add(new Label
             {
+                Text = step.ProbShort, Font = Theme.Caption, ForeColor = Theme.TextSecondary,
+                Dock = DockStyle.Fill, AutoEllipsis = true,
+            }, 0, 4);
+            layout.Controls.Add(new Label
+            {
                 Text = step.FailOptions.Count > 0 ? "✗ 出唔到點做：睇下面失敗分支卡 ↓" : "→ 出唔到：" + step.FailBranch,
                 Font = Theme.Caption, ForeColor = Theme.Error, Dock = DockStyle.Fill,
                 AutoEllipsis = true,
-            }, 0, 4);
+            }, 0, 5);
             card.Controls.Add(layout);
             unit.Controls.Add(card);
 

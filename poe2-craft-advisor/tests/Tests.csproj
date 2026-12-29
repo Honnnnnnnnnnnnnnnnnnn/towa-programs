@@ -8,11 +8,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Core.cs" Link="Core.cs" />
+    <Compile Include="../src/Session.cs" Link="Session.cs" />
     <Compile Include="../src/Trade.cs" Link="Trade.cs" />
     <Compile Include="../src/Affixes.cs" Link="Affixes.cs" />
-    <Compile Include="../src/Update.cs" Link="Update.cs" />
+    <Compile Include="../src/Routes.cs" Link="Routes.cs" />
+    <EmbeddedResource Include="../data/affixes.json" Link="affixes.json" />
+      <Compile Include="../src/Update.cs" Link="Update.cs" />
     <Compile Include="../src/Icons.cs" Link="Icons.cs" />
     <Compile Include="../src/IconsData.cs" Link="IconsData.cs" />
-    <EmbeddedResource Include="../data/affixes.json" Link="affixes.json" />
   </ItemGroup>
 </Project>
