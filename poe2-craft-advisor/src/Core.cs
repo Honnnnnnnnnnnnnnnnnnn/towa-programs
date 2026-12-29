@@ -242,16 +242,28 @@ internal static class Planner
                 r.TotalExpectedChaos += p.Annulment;
                 if (isPrefix) openP++; else openS++;
             }
+            // Omen 只喺兩邊都有空位先需要：另一邊已滿時，崇高石只能加呢邊，
+            // 食 Omen 指定邊係完全浪費（v1.5 修，Lam 捉到嘅 bug）。
+            int otherOpen = isPrefix ? openS : openP;
+            bool needOmen = otherOpen > 0;
             double pHit = Math.Clamp(prob, 0.1, 100) / 100.0;
             double expectedAttempts = 1.0 / pHit;
-            double perAttempt = p.Exalted + omenCost;
+            double perAttempt = p.Exalted + (needOmen ? omenCost : 0);
             double expected = expectedAttempts * perAttempt;
-            r.Steps.Add(new($"目標「{mod.Name}」：崇高石 Exalted Orb + {omenName}",
-                $"Greater/Perfect 崇高石有最低詞綴等級保證（35/50，soft floor 例外），想避低階垃圾詞可考慮，貴啲。先食 Omen 鎖定只出{(isPrefix ? "前綴" : "後綴")}，再用崇高石加詞。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
+            string sideTw = isPrefix ? "前綴" : "後綴";
+            string otherTw = isPrefix ? "後綴" : "前綴";
+            r.Steps.Add(new(
+                needOmen
+                    ? $"目標「{mod.Name}」：崇高石 Exalted Orb + {omenName}"
+                    : $"目標「{mod.Name}」：崇高石 Exalted Orb（唔使 Omen）",
+                (needOmen
+                    ? $"兩邊都有空位，先食 Omen 鎖定只出{sideTw}，再用崇高石加詞。"
+                    : $"{otherTw}已滿，崇高石只能加{sideTw}，唔使食 Omen，買咗係浪費。") +
+                $"Greater/Perfect 崇高石有最低詞綴等級保證（35/50，soft floor 例外），想避低階垃圾詞可考慮，貴啲。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
                 (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : ""),
                 prob, expected,
                 "出唔到想要：(1) 仲有空位→繼續 Exalt；(2) 滿位出垃圾→無效石移除（隨機，可能移除錯；配 Sinistral/Dextral Annulment 指定邊邊）；(3) 混沌石隨機移除一條再加新詞（配 Whittling 移除最低等級詞、配 Sinistral/Dextral Erasure 指定移除邊邊）；(4) 賣走止蝕買成品。每救一次成本都加，救之前對比成品價。",
-                isPrefix ? "omen-sinistral" : "omen-dextral", false, expectedAttempts));
+                needOmen ? (isPrefix ? "omen-sinistral" : "omen-dextral") : "exalted", false, expectedAttempts));
             r.TotalExpectedChaos += expected;
             if (isPrefix) openP--; else openS--;
         }
@@ -270,21 +282,37 @@ internal static class Planner
     }
 
     // Monte Carlo: attempts to hit all targets sequentially, cost percentiles.
+    // 空位逐步模擬：每完成一個目標填一格；Omen 只喺當時另一邊仲有空位先計成本。
     public static (double median, double p90, double mean) SimulateCost(
-        List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p, int trials = 20000, int seed = 42)
+        CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p, int trials = 20000, int seed = 42)
     {
         var rng = new Random(seed);
         var costs = new double[trials];
+        double baseCost = s.Rarity switch
+        {
+            "Normal" => p.Transmutation + p.Augmentation + p.Regal,
+            "Magic" => p.Augmentation + p.Regal,
+            _ => 0,
+        };
         for (int t = 0; t < trials; t++)
         {
-            double cost = 0;
+            double cost = baseCost;
+            int openP = s.OpenPrefix, openS = s.OpenSuffix;
             foreach (var (mod, prob) in targets)
             {
-                double per = p.Exalted + (mod.Side == "Prefix" ? p.OmenSinistral : p.OmenDextral);
+                bool isPrefix = mod.Side == "Prefix";
+                if ((isPrefix ? openP : openS) <= 0)
+                {
+                    cost += p.Annulment; // 騰位
+                    if (isPrefix) openP++; else openS++;
+                }
+                bool needOmen = (isPrefix ? openS : openP) > 0;
+                double per = p.Exalted + (needOmen ? (isPrefix ? p.OmenSinistral : p.OmenDextral) : 0);
                 double ph = Math.Clamp(prob, 0.1, 100) / 100.0;
                 int attempts = 1;
                 while (rng.NextDouble() > ph && attempts < 10000) attempts++;
                 cost += attempts * per;
+                if (isPrefix) openP--; else openS--;
             }
             costs[t] = cost;
         }

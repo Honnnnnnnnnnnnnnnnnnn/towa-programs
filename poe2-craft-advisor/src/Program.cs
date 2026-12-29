@@ -103,7 +103,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.4";
+        Text = "PoE2 做裝顧問 v1.5";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -159,7 +159,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.4｜遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
+            Text = "v1.5｜遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -638,7 +638,7 @@ internal sealed class MainForm : Form
             SetStatus("未揀目標詞綴（或者件裝已經有齊）：喺③勾選目標先。", warn: true);
             return;
         }
-        var (median, p90, mean) = Planner.SimulateCost(targets, Prices());
+        var (median, p90, mean) = Planner.SimulateCost(State(), targets, Prices());
         _output.Text =
             "=== 成本模擬（20,000 次，按你填嘅估計機率同貨幣價）===\n\n" +
             $"中位數成本：約 {median:0.#} chaos\n" +

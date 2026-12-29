@@ -92,6 +92,7 @@ Check("corrupted warning", plan4.Warnings.Any(w => w.Contains("汙染")));
 
 // 7. Simulation sanity: p=10%, per attempt 15 -> mean ~150
 var (median, p90, mean) = Planner.SimulateCost(
+    new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3 },
     new List<(CraftTarget, double)> { (CraftTarget.From(Catalog.Targets[0]), 10) }, prices);
 Check("sim mean ~150", mean is > 130 and < 170);
 Check("sim p90 > median", p90 > median);
@@ -146,7 +147,7 @@ Check("gloves no life yet", !Catalog.ItemHas(g, Catalog.Targets[0]));
 var tcFlat = ItemParser.Parse("物品類別: 手套\n稀有度: 稀有\n測試\n泰坦長手套\n--------\n{ 前綴 Modifier (階級: 2) }\n附加 8 至 14 物理傷害至攻擊\n{ 前綴 Modifier (階級: 2) }\n增加 60% 護甲值\n");
 Check("tc flat phys detected", Catalog.ItemHas(tcFlat, Catalog.Targets.First(t => t.Name.Contains("Flat 物理"))));
 Check("tc %armour detected", Catalog.ItemHas(tcFlat, Catalog.Targets.First(t => t.Name.Contains("% 護甲"))));
-// Plan for gloves: life + flat phys into 2 open prefixes, Sinistral only
+// Plan for gloves: life + flat phys into 2 open prefixes; suffix full -> NO Sinistral needed (v1.5)
 var gTargets = new List<(CraftTarget, double)>
 {
     (CraftTarget.From(Catalog.Targets[0]), 14),
@@ -154,7 +155,7 @@ var gTargets = new List<(CraftTarget, double)>
 };
 var gPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 0, TotalMods = 4 }, gTargets, prices);
 Check("gloves plan no annul needed", !gPlan.Steps.Any(s => s.Title.Contains("騰位")));
-Check("gloves plan Sinistral", gPlan.Steps.Any(s => s.Title.Contains("Sinistral")));
+Check("gloves plan no Sinistral (suffix full)", !gPlan.Steps.Any(s => s.Title.Contains("Sinistral")));
 
 
 // --- GitHub 自動更新邏輯 ---
@@ -195,7 +196,7 @@ Check("low ilvl best tier worse or equal",
            .All(o => o.BestTier.Tier >= opts.First(x => x.Family.Family == o.Family.Family).BestTier.Tier));
 Check("unknown class empty", AffixDb.OptionsFor("nope", 82, null).Count == 0);
 // plan steps carry material ids for icons
-Check("plan material ids", gPlan.Steps.Any(s2 => s2.MaterialId == "omen-sinistral"));
+Check("plan material ids exalted", gPlan.Steps.Any(s2 => s2.MaterialId == "exalted"));
 // planner total includes base steps
 var pBase = new CurrencyPrices { Transmutation = 1, Augmentation = 2, Regal = 3, Exalted = 10, OmenSinistral = 5 };
 var planBase = Planner.Build(new CraftState { Rarity = "Normal", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 0 },
@@ -215,6 +216,40 @@ Check("related ids exist", MaterialCatalog.All.All(m => m.Related.All(r => Mater
 Check("plan step materials have icons", gPlan.Steps.All(st => MaterialCatalog.HasIcon(st.MaterialId)));
 Check("omen label", MaterialCatalog.Label("omen-sinistral").Contains("左旋"));
 Check("unknown material no icon", !MaterialCatalog.HasIcon("nope"));
+
+
+// --- v1.5: Omen only when BOTH sides open (Lam bug report) ---
+var pfx = CraftTarget.From(Catalog.Targets.First(x => x.Name.Contains("% 物理")));
+var sfx = CraftTarget.From(Catalog.Targets.First(x => x.Name.Contains("+近戰")));
+// Greatsword demo: 2 prefix targets fill prefixes (openP2/openS1), then suffix target -> no Dextral
+var demoPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3 },
+    new List<(CraftTarget, double)> { (pfx, 6), (pfx, 6), (sfx, 4) },
+    new CurrencyPrices { Exalted = 0.05, OmenSinistral = 1.30, OmenDextral = 0.73 });
+Check("demo first prefixes use Sinistral", demoPlan.Steps.Count(s3 => s3.MaterialId == "omen-sinistral") == 2);
+Check("demo suffix no Dextral (prefix full)", !demoPlan.Steps.Any(s3 => s3.MaterialId == "omen-dextral" || s3.Title.Contains("Dextral")));
+Check("demo suffix plain exalted", demoPlan.Steps.Any(s3 => s3.MaterialId == "exalted" && s3.Title.Contains("唔使 Omen")));
+// expected: 2*(1/0.06*1.35) + 25*0.05 = 45 + 1.25 = 46.25 (old buggy: +25*0.78=64.5)
+Check("demo expected cost 46.25", Math.Abs(demoPlan.TotalExpectedChaos - 46.25) < 0.01);
+// suffix full -> prefix target no Sinistral
+var sufFull = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 0, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, prices);
+Check("suffix full no Sinistral", !sufFull.Steps.Any(s3 => s3.Title.Contains("Sinistral")));
+Check("suffix full cost exalted only", Math.Abs(sufFull.TotalExpectedChaos - 100) < 0.01);
+// prefix full -> suffix target no Dextral
+var preFull = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (sfx, 10) }, prices);
+Check("prefix full no Dextral", !preFull.Steps.Any(s3 => s3.Title.Contains("Dextral")));
+Check("prefix full cost exalted only", Math.Abs(preFull.TotalExpectedChaos - 100) < 0.01);
+// both sides open -> Omen needed
+var bothOpen = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 2, TotalMods = 2 },
+    new List<(CraftTarget, double)> { (pfx, 10), (sfx, 10) }, prices);
+Check("both open uses Sinistral", bothOpen.Steps.Any(s3 => s3.MaterialId == "omen-sinistral"));
+Check("both open uses Dextral", bothOpen.Steps.Any(s3 => s3.MaterialId == "omen-dextral"));
+// simulation: suffix full -> per attempt exalted only, mean ~100 not 150
+var (_, _, meanNoOmen) = Planner.SimulateCost(
+    new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 0, TotalMods = 4 },
+    new List<(CraftTarget, double)> { (CraftTarget.From(Catalog.Targets[0]), 10) }, prices);
+Check("sim no omen mean ~100", meanNoOmen is > 85 and < 115);
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;
