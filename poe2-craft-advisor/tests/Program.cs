@@ -251,5 +251,24 @@ var (_, _, meanNoOmen) = Planner.SimulateCost(
     new List<(CraftTarget, double)> { (CraftTarget.From(Catalog.Targets[0]), 10) }, prices);
 Check("sim no omen mean ~100", meanNoOmen is > 85 and < 115);
 
+// v1.6 audit fixes (Mobalytics part1 + poe2wiki cross-check)
+var uniq = Planner.Build(new CraftState { Rarity = "Unique", OpenPrefix = 0, OpenSuffix = 0, TotalMods = 6 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, prices);
+Check("unique blocked no steps", uniq.Steps.Count == 0 && uniq.Warnings.Any(w => w.Contains("Unique")));
+var norm = Planner.Build(new CraftState { Rarity = "Normal", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 0 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, prices);
+Check("transmutation no reroll advice", norm.Steps[0].Detail.Contains("唔可以重洗") && !norm.Steps[0].FailBranch.Contains("再用蛻變石"));
+Check("transmutation floors 44/70", norm.Steps[0].Detail.Contains("44/70"));
+var magicFull = Planner.Build(new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 0, TotalMods = 2 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, prices);
+Check("magic 2 mods no augmentation step", !magicFull.Steps.Any(s3 => s3.MaterialId == "augmentation"));
+var magicOne = Planner.Build(new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 1 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, prices);
+Check("magic 1 mod has augmentation", magicOne.Steps.Any(s3 => s3.MaterialId == "augmentation"));
+Check("essence single-mod limit noted", magicOne.Steps.Any(s3 => s3.Detail.Contains("只可以有一條 Essence")));
+Check("divine tier cap noted", magicOne.Steps.Any(s3 => s3.Detail.Contains("唔會升 Tier")));
+Check("exalt cost lower-bound noted", magicOne.Steps.Any(s3 => s3.Detail.Contains("預期成本係下限")));
+
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

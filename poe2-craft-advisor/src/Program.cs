@@ -103,7 +103,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.5";
+        Text = "PoE2 做裝顧問 v1.6";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -159,7 +159,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.5｜遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
+            Text = "v1.6｜遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };

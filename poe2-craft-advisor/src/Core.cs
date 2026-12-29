@@ -190,12 +190,19 @@ internal sealed class PlanResult
 
 internal static class Planner
 {
+    private static string rarity0(CraftState s) => s.Rarity.Trim();
+
     public static PlanResult Build(CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p)
     {
         var r = new PlanResult();
         if (s.Corrupted)
         {
             r.Warnings.Add("件裝已汙染（Corrupted）：一般貨幣唔可以再改詞綴，唔好再投資，直接買成品或換底材。");
+            return r;
+        }
+        if (rarity0(s) is "Unique" or "傳奇" or "獨特")
+        {
+            r.Warnings.Add("件裝係 Unique（傳奇）：大部分做裝貨幣唔可以改佢嘅詞綴，唔好跟呢個計劃落貨幣。想改數值先查該 Unique 容許邊啲貨幣。");
             return r;
         }
         var missing = targets.ToList();
@@ -205,21 +212,24 @@ internal static class Planner
         if (rarity == "Normal")
         {
             r.Steps.Add(new("第 1 步：蛻變石 Transmutation Orb",
-                "白色底材 → 魔法裝，隨機加 1 條詞綴。睇下出咩：係目標詞就繼續；唔係就用蛻變石重洗成本好低，唔好心軟。",
+                "白色底材 → 魔法裝，隨機加 1 條詞綴（前綴或後綴）。Greater/Perfect 蛻變石最低詞綴等級 44/70，件裝 ilvl 要夠先用得。注意 PoE2 冇改造石/重鑄石，魔法裝唔可以重洗：出唔到目標詞就換新底材，唔好心軟。另一條路係點金石 Alchemy：白/魔法→稀有 4 詞（2 前 2 後，原有詞唔保留），快但唔受控，做目標詞唔建議。",
                 null, p.Transmutation,
-                "出唔到目標：再用蛻變石/換新底材重做，呢個階段成本最低，唔好用貴貨幣救。", "transmutation"));
+                "出唔到目標：換新底材重新蛻變（蛻變石只可以用喺白裝，唔可以重洗魔法裝），呢個階段成本最低，唔好用貴貨幣救。", "transmutation"));
             r.TotalExpectedChaos += p.Transmutation;
             rarity = "Magic"; openP = Math.Max(0, openP); openS = Math.Max(0, openS);
         }
         if (rarity == "Magic")
         {
-            r.Steps.Add(new("下一步：增幅石 Augmentation Orb（魔法裝未滿 2 詞先用）",
-                "魔法裝加多 1 條詞綴（前綴或後綴隨機，邊邊有空位出邊邊）。",
-                null, p.Augmentation,
-                "出錯詞：魔法階段直接重洗（蛻變石）或換底材，唔好用無效石救魔法裝。", "augmentation"));
-            r.TotalExpectedChaos += p.Augmentation;
+            if (s.TotalMods < 2)
+            {
+                r.Steps.Add(new("下一步：增幅石 Augmentation Orb",
+                    "魔法裝未滿 2 詞，加多 1 條詞綴（邊邊有空位出邊邊，唔使 Omen）。Greater/Perfect 增幅石最低詞綴等級 44/70，ilvl 要夠先用得。",
+                    null, p.Augmentation,
+                    "出錯詞：PoE2 冇得重洗魔法裝，換底材重做，唔好用無效石救魔法裝（無效石貴過底材）。", "augmentation"));
+                r.TotalExpectedChaos += p.Augmentation;
+            }
             r.Steps.Add(new("下一步：富豪石 Regal Orb（或 Essence 保底）",
-                "魔法 → 稀有，隨機加 1 條詞綴。Lesser/普通/Greater Essence 同樣係魔法→稀有但保證出指定詞綴（視乎種類/部位），想要嘅詞有對應 Essence 就優先考慮；Perfect Essence 係對稀有裝隨機移除一條再加特殊保證詞。",
+                "魔法 → 稀有，隨機加 1 條詞綴（Greater/Perfect 富豪石最低詞綴等級 35/50）。Lesser/普通/Greater Essence 同樣係魔法→稀有但保證出指定詞綴（視乎種類/部位），想要嘅詞有對應 Essence 就優先考慮；Perfect/Corrupted Essence 係對稀有裝隨機移除一條再加特殊保證詞，配 Omen of Sinistral/Dextral Crystallisation 可指定只移除前綴/後綴。注意一件裝同時只可以有一條 Essence 詞。",
                 null, p.Regal,
                 "Regal 出垃圾詞：仲有空位就繼續 Exalt 補；冇空位就考慮無效石/混沌石，或者賣走止蝕重做。", "regal"));
             r.TotalExpectedChaos += p.Regal;
@@ -236,7 +246,7 @@ internal static class Planner
             {
                 double annulProb = s.TotalMods > 0 ? 100.0 / s.TotalMods : 0;
                 r.Steps.Add(new($"目標「{mod.Name}」：{(isPrefix ? "前綴" : "後綴")}已滿，要先騰位",
-                    $"用無效石 Annulment Orb 隨機移除 1 條詞綴，移除到唔想要嗰條嘅機率約 {annulProb:0.#}%（{s.TotalMods} 條入面中 1 條）。想指定移除邊邊：配 Omen of Sinistral/Dextral Annulment 只移除前綴/後綴。另一招係混沌石 + Omen of Whittling：移除最低詞綴等級嗰條再加新詞。",
+                    $"用無效石 Annulment Orb 隨機移除 1 條詞綴，移除到唔想要嗰條嘅機率約 {annulProb:0.#}%（{s.TotalMods} 條入面中 1 條）。想指定移除邊邊：配 Omen of Sinistral/Dextral Annulment 只移除前綴/後綴。破裂（Fractured）詞唔會被移除；褻瀆詞要用 Omen of Light 先指定到。另一招係混沌石 + Omen of Whittling：移除最低詞綴等級嗰條再加新詞。",
                     annulProb, p.Annulment,
                     "Annul 移除錯目標詞：件裝價值大跌，停手評估——賣走止蝕通常好過再 Annul 賭。或者混沌石隨機移除一條再加一條新詞（唔係全洗）。", "annulment"));
                 r.TotalExpectedChaos += p.Annulment;
@@ -259,8 +269,8 @@ internal static class Planner
                 (needOmen
                     ? $"兩邊都有空位，先食 Omen 鎖定只出{sideTw}，再用崇高石加詞。"
                     : $"{otherTw}已滿，崇高石只能加{sideTw}，唔使食 Omen，買咗係浪費。") +
-                $"Greater/Perfect 崇高石有最低詞綴等級保證（35/50，soft floor 例外），想避低階垃圾詞可考慮，貴啲。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
-                (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : ""),
+                $"Greater/Perfect 崇高石最低詞綴等級 35/50（件裝 ilvl 低過門檻用唔到），想避低階垃圾詞可考慮，貴啲；普通崇高石可以出任何 ilvl 容許嘅低階詞。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
+                (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : "") + " 注意：崇高石失敗嗰次都會填滿一個空位，唔可以無限原地重試；預期成本係下限，未計滿位後無效/混沌救援成本，實際通常更高。",
                 prob, expected,
                 "出唔到想要：(1) 仲有空位→繼續 Exalt；(2) 滿位出垃圾→無效石移除（隨機，可能移除錯；配 Sinistral/Dextral Annulment 指定邊邊）；(3) 混沌石隨機移除一條再加新詞（配 Whittling 移除最低等級詞、配 Sinistral/Dextral Erasure 指定移除邊邊）；(4) 賣走止蝕買成品。每救一次成本都加，救之前對比成品價。",
                 needOmen ? (isPrefix ? "omen-sinistral" : "omen-dextral") : "exalted", false, expectedAttempts));
@@ -273,7 +283,7 @@ internal static class Planner
             null, 0,
             "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。", "desecrated", true));
         r.Steps.Add(new("收尾：神聖石 Divine Orb（可選）",
-            "只重 roll 現有詞綴數值，唔加唔減詞。數值差先用；用之前計：神聖石價錢 vs 數值提升值唔值。",
+            "只重 roll 現有詞綴數值，唔加唔減詞，亦唔會升 Tier——數值上限就係嗰條詞 Tier 嘅範圍，低 Tier 詞 Divine 幾多次都變唔到高 Tier。詞啱 Tier 啱、只係數值差先用。",
             null, p.Divine,
             "Roll 到更差：可以再 Divine，但每次都係錢；唔好無限追完美 roll。", "divine", true));
         if (missing.Count == 0)
@@ -291,7 +301,7 @@ internal static class Planner
         double baseCost = s.Rarity switch
         {
             "Normal" => p.Transmutation + p.Augmentation + p.Regal,
-            "Magic" => p.Augmentation + p.Regal,
+            "Magic" => (s.TotalMods < 2 ? p.Augmentation : 0) + p.Regal,
             _ => 0,
         };
         for (int t = 0; t < trials; t++)

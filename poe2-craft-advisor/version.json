@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.5.0",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.5.0/PoE2CraftAdvisor-Windows-x64-v1.5.0.zip",
-  "sha256": "a1af10146333ca9ec8215373de681249e21bfcd75bf407a7873a3a444ec692f6",
-  "notes": "v1.5：修 Omen 邏輯 bug——另一邊詞綴已滿時唔再建議左旋/右旋 Omen（崇高石只能加有空位嗰邊，食 Omen 係浪費），計劃逐步模擬空位，成本模型同步修正。示範預期成本由約64.7c修正為約46.4c。測試94/94。",
+  "version": "1.6.0",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.6.0/PoE2CraftAdvisor-Windows-x64-v1.6.0.zip",
+  "sha256": "",
+  "notes": "v1.6：按 Mobalytics 做裝教學審計修正——蛻變石唔可以重洗魔法裝、Unique 攔截、魔法滿2詞唔建議增幅、Greater/Perfect 門檻寫啱（蛻變/增幅44/70、富豪/崇高/混沌35/50）、Essence 單詞上限、神聖唔升Tier、預期成本標明下限。連 v1.5 Omen 修正。",
   "date": "2026-12-29"
 }

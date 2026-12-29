@@ -18,7 +18,7 @@ internal static class TradeChecker
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     static TradeChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.5 (personal price check)");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.6 (personal price check)");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 
@@ -157,7 +157,7 @@ internal static class MaterialPrices
     {
         var result = new MaterialPriceResult { FetchedAt = DateTimeOffset.Now };
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.5 (personal price check)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.6 (personal price check)");
         var allLines = new List<(string, double)>();
         double chaosPerDivine = 0;
         try
