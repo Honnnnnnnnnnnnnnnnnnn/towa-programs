@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.11.3",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.11.3/PoE2CraftAdvisor-Windows-x64-v1.11.3.zip",
-  "sha256": "",
+  "sha256": "8322ff9045f48a32e377b595cc68dfc6b98716f502e306f2780ed7cff40ee7e1",
   "notes": "v1.11.3 按 AG 覆核修 ConfigureSplit clamp 上限漏減 SplitterWidth（width-p2 改 avail-p2），避免窄闊度時 SplitterDistance 超出合法範圍；註解同步修正。連 v1.11.2 啟動 crash 修復。",
   "date": "2026-12-29"
 }
