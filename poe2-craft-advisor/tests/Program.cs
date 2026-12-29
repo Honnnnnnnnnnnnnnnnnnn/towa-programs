@@ -316,5 +316,76 @@ Check("price source poe.ninja", MaterialPrices.PriceSourceNote.Contains("poe.nin
 Check("price source not instant buy", MaterialPrices.PriceSourceNote.Contains("唔係即時買入價"));
 Check("price source spread gold noted", MaterialPrices.PriceSourceNote.Contains("spread") && MaterialPrices.PriceSourceNote.Contains("Gold fee"));
 
+
+// --- v1.8: failure branches as structured icon cards (Lam: 失敗分支做埋圖) ---
+var pFail = new CurrencyPrices { Transmutation = 0.01, Augmentation = 0.01, Regal = 0.05, Exalted = 0.05,
+    OmenSinistral = 1.30, OmenDextral = 0.73, Annulment = 7.6, Chaos = 1, OmenWhittling = 110, Divine = 19.16, Essence = 0.1, BoneRib = 0.1 };
+var failPlan = Planner.Build(new CraftState { Rarity = "Normal", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 0 },
+    new List<(CraftTarget, double)> { (pfx, 6), (pfx, 6), (sfx, 4) }, pFail);
+Check("every step has fail options", failPlan.Steps.All(st => st.FailOptions.Count >= 2));
+Check("fail option icons exist", failPlan.Steps.SelectMany(st => st.FailOptions)
+    .All(fo => fo.MaterialIds.All(mid => MaterialCatalog.HasIcon(mid))));
+Check("fail option glyph or icons", failPlan.Steps.SelectMany(st => st.FailOptions)
+    .All(fo => fo.MaterialIds.Length > 0 || fo.Glyph.Length > 0));
+Check("transmutation fail restart", failPlan.Steps[0].FailOptions.Any(fo => fo.Kind == FailKind.Restart));
+Check("transmutation fail danger rescue", failPlan.Steps[0].FailOptions.Any(fo => fo.Kind == FailKind.Danger && fo.Symbol == "✗"));
+var exaltStep = failPlan.Steps.First(st => st.MaterialId == "omen-sinistral");
+Check("exalt fail prob 94", exaltStep.FailProbPct is 94);
+Check("exalt fail retry icons", exaltStep.FailOptions.Any(fo => fo.Kind == FailKind.Retry
+    && fo.MaterialIds.Contains("exalted") && fo.MaterialIds.Contains("omen-sinistral")));
+Check("exalt fail rescue annul omen side", exaltStep.FailOptions.Any(fo => fo.Kind == FailKind.Rescue
+    && fo.MaterialIds.Contains("omen-sinistral-annulment")));
+Check("exalt fail danger chaos whittling", exaltStep.FailOptions.Any(fo => fo.Kind == FailKind.Danger
+    && fo.MaterialIds.Contains("chaos") && fo.MaterialIds.Contains("omen-whittling")
+    && fo.CostChaos is > 100));
+Check("exalt fail stoploss glyph", exaltStep.FailOptions.Any(fo => fo.Kind == FailKind.StopLoss && fo.Glyph == "賣"));
+var suffixStep = failPlan.Steps.First(st => st.Title.Contains("+近戰") && st.MaterialId == "exalted");
+Check("suffix fail rescue dextral annul", suffixStep.FailOptions.Any(fo => fo.Kind == FailKind.Rescue
+    && fo.MaterialIds.Contains("omen-dextral-annulment")));
+Check("suffix fail prob 96", suffixStep.FailProbPct is 96);
+Check("desecrated fail options", failPlan.Steps.First(st => st.MaterialId == "desecrated")
+    .FailOptions.Any(fo => fo.MaterialIds.Contains("omen-light")));
+Check("divine fail accept", failPlan.Steps.First(st => st.MaterialId == "divine")
+    .FailOptions.Any(fo => fo.Kind == FailKind.Accept));
+Check("fail kinds labelled", Enum.GetValues<FailKind>().All(k =>
+    new FailOption(k, "t", "d", Array.Empty<string>()).KindLabel.Length > 0
+    && new FailOption(k, "t", "d", Array.Empty<string>()).Symbol.Length > 0));
+// annul騰位 step fail prob + danger re-annul
+var annulPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, pFail);
+var annulStep = annulPlan.Steps.First(st => st.MaterialId == "annulment");
+Check("annul fail prob 80", annulStep.FailProbPct is 80);
+Check("annul fail danger re-annul", annulStep.FailOptions.Any(fo => fo.Kind == FailKind.Danger));
+// unknown prices -> fail cost null (未計), never invented
+var noPricePlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 0, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 10) }, new CurrencyPrices());
+Check("fail cost unknown null", noPricePlan.Steps.First(st => st.MaterialId == "exalted")
+    .FailOptions.All(fo => fo.CostChaos is null));
+
+
+// --- v1.8b: success rates (single / cumulative joint / overall) ---
+// Greatsword demo: 6% x 6% x 4% joint = 0.0144%
+var ratePlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3 },
+    new List<(CraftTarget, double)> { (pfx, 6), (pfx, 6), (sfx, 4) }, pFail);
+var rateSteps = ratePlan.Steps.Where(st => st.CumulativeSuccessPct is not null).ToList();
+Check("cumulative step1 6%", Math.Abs(rateSteps[0].CumulativeSuccessPct!.Value - 6) < 1e-9);
+Check("cumulative step2 0.36%", Math.Abs(rateSteps[1].CumulativeSuccessPct!.Value - 0.36) < 1e-9);
+Check("cumulative step3 0.0144%", Math.Abs(rateSteps[2].CumulativeSuccessPct!.Value - 0.0144) < 1e-9);
+Check("overall joint 0.0144%", ratePlan.OverallSuccessPct is { } ov && Math.Abs(ov - 0.0144) < 1e-9);
+Check("overall note source labelled", ratePlan.OverallSuccessNote.Contains("poe2db") && ratePlan.OverallSuccessNote.Contains("估計值"));
+Check("format pct tiny", Planner.FormatPct(0.0144) == "0.0144%");
+Check("format pct normal", Planner.FormatPct(94) == "94%");
+Check("format pct mid", Planner.FormatPct(0.36) == "0.36%");
+// annul騰位 counts into joint: annul 20% then exalt 10% -> 2%
+Check("annul joint 2%", annulPlan.OverallSuccessPct is { } aov && Math.Abs(aov - 2) < 1e-9);
+// no modelled targets -> overall null
+var noTargetPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 4 },
+    new List<(CraftTarget, double)>(), pFail);
+Check("no targets overall null", noTargetPlan.OverallSuccessPct is null);
+// single target overall = its prob
+var singlePlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 0, TotalMods = 5 },
+    new List<(CraftTarget, double)> { (pfx, 25) }, pFail);
+Check("single overall 25%", singlePlan.OverallSuccessPct is 25);
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

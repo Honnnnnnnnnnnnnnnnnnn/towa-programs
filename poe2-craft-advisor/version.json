@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.7.0",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.7.0/PoE2CraftAdvisor-Windows-x64-v1.7.0.zip",
-  "sha256": "e92455fd35406dd47c984da3a83f3eb9e2697b7afa35258528060133562dab76",
-  "notes": "v1.7：成本誠實度修正——Essence 步驟分開用 Essence 價（Greater Body 代表，查唔到標未計，唔冒充 Regal 價）；Desecrated Bone 計入 Preserved Rib/Jawbone/Collarbone 價（可選，未入總成本）；預期成本/模擬 p90 明確標下限（未計滿位救援 annul/chaos/重做、Gold fee、可選步驟、spread）；材料價標 poe.ninja 單一參考價非即時買入價。測試 125/125。",
+  "version": "1.8.0",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.8.0/PoE2CraftAdvisor-Windows-x64-v1.8.0.zip",
+  "sha256": "",
+  "notes": "v1.8：失敗分支圖像化——每步主卡下「✗ 失敗 X%」分叉去失敗卡（材料真圖示、做法、成本；↻繼續試/⟲換底材/⚒救援/✗唔好做紅框/■止蝕/✓接受，符號+文字+顏色）；成功率顯示——每步單次成功率、平均次數、累計聯合成功率、失敗率，流程尾成個計劃一次過成功率（各步相乘，機率來源標 poe2db權重或估計值）；補混沌石價格格。測試 154/154。",
   "date": "2026-12-29"
 }

@@ -103,7 +103,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.7";
+        Text = "PoE2 做裝顧問 v1.8";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -159,7 +159,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.7｜成本下限標示 · 遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
+            Text = "v1.8｜失敗分支圖像化 · 成本下限標示 · 遊戲圖示流程 · 詞綴按類型/ilvl 篩選 · 材料自動查價比成品",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -319,7 +319,7 @@ internal sealed class MainForm : Form
         var prow = Row();
         PriceBox("exalted", "崇高石", prow, "exalted"); PriceBox("omenSin", "Sinistral Omen", prow, "omen-sinistral");
         PriceBox("omenDex", "Dextral Omen", prow, "omen-dextral"); PriceBox("annul", "無效石", prow, "annulment");
-        PriceBox("whittling", "Whittling Omen", prow, "omen-whittling"); PriceBox("regal", "富豪石", prow, "regal");
+        PriceBox("chaos", "混沌石", prow, "chaos"); PriceBox("whittling", "Whittling Omen", prow, "omen-whittling"); PriceBox("regal", "富豪石", prow, "regal");
         PriceBox("trans", "蛻變石", prow, "transmutation"); PriceBox("aug", "增幅石", prow, "augmentation");
         PriceBox("divine", "神聖石", prow, "divine"); PriceBox("essence", "Essence(Greater Body 代表)", prow, "essence");
         PriceBox("boneRib", "Bone 肋骨(Preserved)", prow, "desecrated"); PriceBox("boneJawbone", "Bone 顎骨(Preserved)", prow, "bone-jawbone");
@@ -427,13 +427,14 @@ internal sealed class MainForm : Form
     {
         var wrap = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
             BackColor = Theme.Bg, Padding = new Padding(8, 16, 16, 16),
         };
         wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 380));
-        wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        // v1.8 失敗分支卡要高度：流程圖同文字結果各佔一半，流程圖內部可捲動
+        wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+        wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
         panel.Controls.Add(wrap);
 
         wrap.Controls.Add(new Label
@@ -592,7 +593,7 @@ internal sealed class MainForm : Form
         return new CurrencyPrices
         {
             Transmutation = Get("trans"), Augmentation = Get("aug"), Regal = Get("regal"),
-            Exalted = Get("exalted"), Annulment = Get("annul"), Divine = Get("divine"),
+            Exalted = Get("exalted"), Chaos = Get("chaos"), Annulment = Get("annul"), Divine = Get("divine"),
             OmenSinistral = Get("omenSin"), OmenDextral = Get("omenDex"),
             OmenWhittling = Get("whittling"), Essence = Get("essence"),
             BoneRib = Get("boneRib"), BoneJawbone = Get("boneJawbone"), BoneCollarbone = Get("boneCollarbone"),
@@ -623,13 +624,25 @@ internal sealed class MainForm : Form
         {
             sb.AppendLine($"{n++}. {step.Title}");
             sb.AppendLine("   " + step.Detail);
+            if (step.ProbPct is { } sp)
+                sb.AppendLine($"   單次成功率 {Planner.FormatPct(sp)}" +
+                    (step.ExpectedAttempts > 1.05 ? $"，平均試 {step.ExpectedAttempts:0.#} 次" : "") +
+                    (step.FailProbPct is { } fp2 ? $"，失敗率 {Planner.FormatPct(fp2)}" : "") +
+                    (step.CumulativeSuccessPct is { } cum2 ? $"，累計到呢步聯合成功率 {Planner.FormatPct(cum2)}" : ""));
             if (step.ExpectedCostChaos > 0)
                 sb.AppendLine(step.Optional
                     ? $"   可選步驟成本：約 {step.ExpectedCostChaos:0.#} chaos 等值（未計入總預期成本）"
                     : $"   預期成本：約 {step.ExpectedCostChaos:0.#} chaos 等值");
-            sb.AppendLine("   出唔到點救：" + step.FailBranch + "\n");
+            sb.AppendLine("   出唔到點救：" + step.FailBranch);
+            foreach (var fo in step.FailOptions)
+                sb.AppendLine($"   ✗ 失敗分支 [{fo.Symbol} {fo.KindLabel}] {fo.Title}" +
+                    (fo.MaterialIds.Length > 0 ? "（" + string.Join("＋", fo.MaterialIds.Select(MaterialCatalog.Label)) + "）" : "") +
+                    (fo.CostChaos is { } fc ? $" 約 {fc:0.###} chaos／次" : ""));
+            sb.AppendLine();
         }
         sb.AppendLine($"總預期成本：約 {plan.TotalExpectedChaos:0.#} chaos 等值（期望值，運氣差可以貴好多）");
+        if (plan.OverallSuccessPct is { } overallPct)
+            sb.AppendLine($"成個計劃一次過成功率：{Planner.FormatPct(overallPct)}。{plan.OverallSuccessNote}");
         sb.AppendLine(Planner.CostDisclaimer);
         sb.AppendLine("撳「查成品價並對比」對比市場成品，貴過成品就唔好做。");
         _output.Text = sb.ToString();
@@ -738,7 +751,7 @@ internal sealed class MainForm : Form
                     tb.Text = v.ToString("0.###");
             }
             Set("trans", "transmutation"); Set("aug", "augmentation"); Set("regal", "regal");
-            Set("exalted", "exalted"); Set("annul", "annulment"); Set("divine", "divine");
+            Set("exalted", "exalted"); Set("chaos", "chaos"); Set("annul", "annulment"); Set("divine", "divine");
             Set("omenSin", "omen-sinistral"); Set("omenDex", "omen-dextral");
             Set("whittling", "omen-whittling"); Set("essence", "essence");
             Set("boneRib", "bone-rib"); Set("boneJawbone", "bone-jawbone"); Set("boneCollarbone", "bone-collarbone");
@@ -768,6 +781,19 @@ internal sealed class MainForm : Form
         return img;
     }
 
+    // 失敗分支顏色（配符號+文字標籤，唔只靠顏色）：對比對卡片底 #171310/浮層 #221C16
+    // Danger #FFB4A8≈10.5/9.6、Warning #FFD166≈12.9/11.8、MagicBlue≈9.1/8.3、
+    // UniqueOrange≈9.0/8.3、Success≈10.4/9.5、次文字≈11.5/10.5，全部 ≥4.5 ✓
+    private static Color FailColor(FailKind k) => k switch
+    {
+        FailKind.Danger => Theme.Error,
+        FailKind.Rescue => Theme.Warning,
+        FailKind.Restart => Theme.MagicBlue,
+        FailKind.StopLoss => Theme.UniqueOrange,
+        FailKind.Accept => Theme.Success,
+        _ => Theme.TextSecondary, // Retry
+    };
+
     private void RenderPlanFlow(PlanResult plan)
     {
         _planFlow.SuspendLayout();
@@ -775,20 +801,32 @@ internal sealed class MainForm : Form
         float scale = DeviceDpi / 96f;
         int iconSize = (int)(56 * scale);
         int smallIcon = (int)(30 * scale);
+        int failIcon = (int)(36 * scale);
+        int cardW = (int)(252 * scale);
         int n = 1;
         foreach (var step in plan.Steps)
         {
+            // 成功箭嘴：✓ + 箭嘴 + 文字，唔只靠顏色
             if (n > 1)
                 _planFlow.Controls.Add(new Label
                 {
-                    Text = "→", Font = new Font(Theme.FontName, 20f, FontStyle.Bold),
-                    ForeColor = Theme.Accent, AutoSize = true,
-                    Margin = new Padding(2, 36, 2, 0),
+                    Text = "✓\n→\n成功", Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
+                    ForeColor = Theme.Success, AutoSize = true, TextAlign = ContentAlignment.MiddleCenter,
+                    Margin = new Padding(2, 56, 2, 0),
                 });
+
+            // 每步一欄：主卡 → 向下分叉（✗ 失敗）→ 失敗分支卡（圖像化，v1.8）
+            var unit = new TableLayoutPanel
+            {
+                ColumnCount = 1, AutoSize = true, Margin = new Padding(4),
+                BackColor = Theme.Card,
+            };
+            unit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW));
+
             var card = new GoldPanel
             {
-                Width = (int)(244 * scale), Height = (int)(196 * scale),
-                BackColor = Theme.Raised, Margin = new Padding(4),
+                Width = cardW, Height = (int)(196 * scale),
+                BackColor = Theme.Raised, Margin = new Padding(0),
                 Padding = new Padding(10), TopAccent = !step.Optional,
                 BorderColor = step.Optional ? Theme.Border : Theme.Accent,
             };
@@ -811,7 +849,7 @@ internal sealed class MainForm : Form
             {
                 Text = $"{n}. {(step.Optional ? "（可選）" : "")}{MaterialCatalog.Label(step.MaterialId)}",
                 Font = Theme.BodyBold, ForeColor = Theme.RareYellow, AutoSize = true,
-                Margin = new Padding(0, 14, 0, 0), MaximumSize = new Size((int)(150 * scale), 0),
+                Margin = new Padding(0, 14, 0, 0), MaximumSize = new Size((int)(160 * scale), 0),
             });
             layout.Controls.Add(headRow, 0, 0);
 
@@ -853,8 +891,9 @@ internal sealed class MainForm : Form
                 Text = step.Title, Font = Theme.Caption, ForeColor = Theme.Text, Dock = DockStyle.Fill,
                 AutoEllipsis = true,
             }, 0, 2);
-            string meta = (step.ProbPct is null ? "" : $"機率 {step.ProbPct:0.#}%｜") +
+            string meta = (step.ProbPct is null ? "" : $"✓ 單次成功 {Planner.FormatPct(step.ProbPct.Value)}｜") +
                 (step.ExpectedAttempts > 1.05 ? $"平均 {step.ExpectedAttempts:0.#} 次｜" : "") +
+                (step.CumulativeSuccessPct is { } cum ? $"累計聯合 {Planner.FormatPct(cum)}｜" : "") +
                 (step.ExpectedCostChaos > 0 ? $"約 {step.ExpectedCostChaos:0.#} chaos" : "");
             layout.Controls.Add(new Label
             {
@@ -862,16 +901,139 @@ internal sealed class MainForm : Form
             }, 0, 3);
             layout.Controls.Add(new Label
             {
-                Text = "→ 出唔到：" + step.FailBranch,
-                Font = Theme.Caption, ForeColor = Theme.TextSecondary, Dock = DockStyle.Fill,
+                Text = step.FailOptions.Count > 0 ? "✗ 出唔到點做：睇下面失敗分支卡 ↓" : "→ 出唔到：" + step.FailBranch,
+                Font = Theme.Caption, ForeColor = Theme.Error, Dock = DockStyle.Fill,
                 AutoEllipsis = true,
             }, 0, 4);
             card.Controls.Add(layout);
-            _planFlow.Controls.Add(card);
+            unit.Controls.Add(card);
+
+            if (step.FailOptions.Count > 0)
+            {
+                // 分叉箭嘴：✗ + 失敗機率 + 向下箭嘴
+                unit.Controls.Add(new Label
+                {
+                    Text = step.FailProbPct is { } fp ? $"✗ 失敗 {Planner.FormatPct(fp)}\n↓" : "✗ 出唔到想要\n↓",
+                    Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
+                    ForeColor = Theme.Error, AutoSize = true,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Margin = new Padding(0, 4, 0, 4), Dock = DockStyle.Fill,
+                });
+                foreach (var fo in step.FailOptions)
+                    unit.Controls.Add(FailCard(fo, cardW, failIcon, scale));
+            }
+            _planFlow.Controls.Add(unit);
             n++;
+        }
+        if (plan.OverallSuccessPct is { } overall)
+        {
+            _planFlow.Controls.Add(new Label
+            {
+                Text = "✓\n→\n完成", Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
+                ForeColor = Theme.Success, AutoSize = true, TextAlign = ContentAlignment.MiddleCenter,
+                Margin = new Padding(2, 56, 2, 0),
+            });
+            var endCard = new GoldPanel
+            {
+                Width = cardW, AutoSize = true, BackColor = Theme.SuccessBg,
+                BorderColor = Theme.Success, TopAccent = true,
+                Margin = new Padding(4), Padding = new Padding(12),
+            };
+            var endLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true, BackColor = Theme.SuccessBg };
+            endLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            endLayout.Controls.Add(new Label
+            {
+                Text = "✓ 成個計劃一次過成功率", Font = Theme.BodyBold, ForeColor = Theme.Success,
+                AutoSize = true, Margin = new Padding(0, 0, 0, 4),
+            });
+            endLayout.Controls.Add(new Label
+            {
+                Text = Planner.FormatPct(overall), Font = new Font(Theme.FontName, 22f, FontStyle.Bold),
+                ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 4),
+            });
+            endLayout.Controls.Add(new Label
+            {
+                Text = plan.OverallSuccessNote, Font = Theme.Caption, ForeColor = Theme.TextSecondary,
+                AutoSize = true, MaximumSize = new Size(cardW - (int)(24 * scale), 0), Margin = new Padding(0),
+            });
+            endCard.Controls.Add(endLayout);
+            _planFlow.Controls.Add(endCard);
         }
         _planFlow.Visible = plan.Steps.Count > 0;
         _planFlow.ResumeLayout();
+    }
+
+    /// <summary>一張失敗分支卡：符號+種類標籤+材料圖示（或字牌）+做法+成本。危險分支紅框 ✗。</summary>
+    private Control FailCard(FailOption fo, int cardW, int failIcon, float scale)
+    {
+        var color = FailColor(fo.Kind);
+        var card = new GoldPanel
+        {
+            Width = cardW, AutoSize = true,
+            BackColor = fo.Kind == FailKind.Danger ? Theme.ErrorBg : Theme.Card,
+            BorderColor = color, Margin = new Padding(0, 0, 0, 8),
+            Padding = new Padding(10),
+        };
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true,
+            BackColor = card.BackColor,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        // 圖示列：材料真圖示（hover 睇名）；冇材料就字牌（賣/停）
+        var iconRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
+        var tip = new ToolTip();
+        foreach (var mid in fo.MaterialIds)
+        {
+            if (LoadIcon(mid) is { } img)
+            {
+                var pb = new PictureBox
+                {
+                    Image = img, SizeMode = PictureBoxSizeMode.Zoom,
+                    Width = failIcon, Height = failIcon, Margin = new Padding(0, 0, 4, 0),
+                };
+                tip.SetToolTip(pb, MaterialCatalog.Label(mid));
+                iconRow.Controls.Add(pb);
+            }
+            else
+                iconRow.Controls.Add(new Label
+                {
+                    Text = MaterialCatalog.Label(mid), Font = Theme.Caption,
+                    ForeColor = Theme.TextSecondary, AutoSize = true,
+                });
+        }
+        if (fo.MaterialIds.Length == 0 && fo.Glyph.Length > 0)
+            iconRow.Controls.Add(new Label
+            {
+                Text = fo.Glyph, Font = new Font(Theme.FontName, 16f, FontStyle.Bold),
+                ForeColor = color, AutoSize = true,
+                BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(8, 2, 8, 2),
+                Margin = new Padding(0, 0, 4, 0),
+            });
+        layout.Controls.Add(iconRow);
+
+        layout.Controls.Add(new Label
+        {
+            Text = $"{fo.Symbol} {fo.KindLabel}：{fo.Title}",
+            Font = Theme.BodyBold, ForeColor = color, AutoSize = true,
+            MaximumSize = new Size(cardW - (int)(24 * scale), 0),
+            Margin = new Padding(0, 0, 0, 4),
+        });
+        layout.Controls.Add(new Label
+        {
+            Text = fo.Detail, Font = Theme.Caption, ForeColor = Theme.TextSecondary,
+            AutoSize = true, MaximumSize = new Size(cardW - (int)(24 * scale), 0),
+            Margin = new Padding(0, 0, 0, 4),
+        });
+        layout.Controls.Add(new Label
+        {
+            Text = fo.CostChaos is { } c ? $"成本：約 {c:0.###} chaos／次" : "成本：未計（查唔到價／唔適用）",
+            Font = Theme.Caption, ForeColor = Theme.Warning, AutoSize = true,
+            Margin = new Padding(0),
+        });
+        card.Controls.Add(layout);
+        return card;
     }
 
     private async void OnUpdateClick(object? sender, EventArgs e)

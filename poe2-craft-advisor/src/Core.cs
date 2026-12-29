@@ -184,13 +184,70 @@ internal sealed record CraftTarget(string Name, string Side, string TradeStatId,
 // MaterialId: transmutation/augmentation/regal/exalted/chaos/annulment/divine/
 // omen-sinistral/omen-dextral/omen-whittling/essence/desecrated/fracturing ("" = none)
 internal sealed record PlanStep(string Title, string Detail, double? ProbPct, double ExpectedCostChaos, string FailBranch,
-    string MaterialId = "", bool Optional = false, double ExpectedAttempts = 1);
+    string MaterialId = "", bool Optional = false, double ExpectedAttempts = 1)
+{
+    // v1.8: structured failure options so the flow diagram can draw each
+    // failure branch as its own icon card (Lam: 失敗分支都要做埋圖顯示).
+    public List<FailOption> FailOptions { get; init; } = new();
+    /// <summary>Chance this step does NOT give the wanted result (null = not modelled).</summary>
+    public double? FailProbPct { get; init; }
+    /// <summary>v1.8: joint chance that every modelled target step up to and including
+    /// this one hits on a single try each (product of step probabilities).
+    /// Null for unmodelled base/optional steps.</summary>
+    public double? CumulativeSuccessPct { get; init; }
+}
+
+/// <summary>How a failure branch should be presented (colour + symbol + label, never colour alone).</summary>
+internal enum FailKind
+{
+    Retry,    // 繼續試（仲有空位）
+    Restart,  // 換底材重做
+    Rescue,   // 救援（無效石指定邊等）
+    Danger,   // 唔好做（紅色 ✗）
+    StopLoss, // 止蝕賣走／買成品
+    Accept,   // 接受結果停手
+}
+
+/// <param name="MaterialIds">Game-icon ids for the branch card; empty = glyph-only card.</param>
+/// <param name="Glyph">Text symbol shown when there is no material icon (e.g. 賣／換）.</param>
+/// <param name="CostChaos">Per-use cost in chaos equivalent; null = uncounted/unknown.</param>
+internal sealed record FailOption(FailKind Kind, string Title, string Detail,
+    string[] MaterialIds, string Glyph = "", double? CostChaos = null)
+{
+    public string Symbol => Kind switch
+    {
+        FailKind.Retry => "↻",
+        FailKind.Restart => "⟲",
+        FailKind.Rescue => "⚒",
+        FailKind.Danger => "✗",
+        FailKind.StopLoss => "■",
+        FailKind.Accept => "✓",
+        _ => "•",
+    };
+    public string KindLabel => Kind switch
+    {
+        FailKind.Retry => "繼續試",
+        FailKind.Restart => "換底材重做",
+        FailKind.Rescue => "救援",
+        FailKind.Danger => "唔好做",
+        FailKind.StopLoss => "止蝕",
+        FailKind.Accept => "接受停手",
+        _ => "",
+    };
+}
 
 internal sealed class PlanResult
 {
     public List<PlanStep> Steps = new();
     public double TotalExpectedChaos;
     public List<string> Warnings = new();
+    /// <summary>v1.8: whole-plan one-pass success chance % = product of every
+    /// modelled target step probability (each tried once). Null if none modelled.
+    /// NOT the chance after repeated attempts — expected attempts/cost cover that.</summary>
+    public double? OverallSuccessPct { get; set; }
+    public string OverallSuccessNote =
+        "整體成功率 = 每個目標步試一次全部中嘅聯合機率（各步機率相乘）；" +
+        "唔係重試到中嘅機率——重試睇平均次數同預期成本。機率來源：poe2db 權重計出或估計值（雙手劍／珠寶 poe2db 冇權重，係估計值），唔係官方權重。";
 }
 
 internal static class Planner
@@ -203,6 +260,15 @@ internal static class Planner
         "Currency Exchange 嘅 Gold fee、可選步驟（褻瀆 Bone／神聖石 Divine）同材料買賣差價（spread）；實際通常更高。";
 
     private static string rarity0(CraftState s) => s.Rarity.Trim();
+
+    /// <summary>Percent with enough decimals for tiny joint probabilities (0.0144%).</summary>
+    public static string FormatPct(double pct) => pct switch
+    {
+        >= 10 => $"{pct:0.#}%",
+        >= 1 => $"{pct:0.##}%",
+        >= 0.01 => $"{pct:0.####}%",
+        _ => $"{pct:0.######}%",
+    };
 
     private static string PriceOrUncounted(double chaos, string label) =>
         chaos > 0 ? $"{label}約 {chaos:0.###} chaos" : $"{label}未計（查唔到價／未填）";
@@ -229,7 +295,16 @@ internal static class Planner
             r.Steps.Add(new("第 1 步：蛻變石 Transmutation Orb",
                 "白色底材 → 魔法裝，隨機加 1 條詞綴（前綴或後綴）。Greater/Perfect 蛻變石最低詞綴等級 44/70，件裝 ilvl 要夠先用得。注意 PoE2 冇改造石/重鑄石，魔法裝唔可以重洗：出唔到目標詞就換新底材，唔好心軟。另一條路係點金石 Alchemy：白/魔法→稀有 4 詞（2 前 2 後，原有詞唔保留），快但唔受控，做目標詞唔建議。",
                 null, p.Transmutation,
-                "出唔到目標：換新底材重新蛻變（蛻變石只可以用喺白裝，唔可以重洗魔法裝），呢個階段成本最低，唔好用貴貨幣救。", "transmutation"));
+                "出唔到目標：換新底材重新蛻變（蛻變石只可以用喺白裝，唔可以重洗魔法裝），呢個階段成本最低，唔好用貴貨幣救。", "transmutation")
+            {
+                FailOptions =
+                {
+                    new(FailKind.Restart, "換新底材重新蛻變", "蛻變石只可以用喺白裝，魔法裝冇得重洗；呢個階段成本最低，換底材最抵。",
+                        new[] { "transmutation" }, CostChaos: p.Transmutation > 0 ? p.Transmutation : null),
+                    new(FailKind.Danger, "唔好用貴貨幣救魔法裝", "無效石／混沌石救一件魔法裝，成本貴過換底材好多倍。",
+                        new[] { "annulment", "chaos" }),
+                },
+            });
             r.TotalExpectedChaos += p.Transmutation;
             rarity = "Magic"; openP = Math.Max(0, openP); openS = Math.Max(0, openS);
         }
@@ -240,7 +315,17 @@ internal static class Planner
                 r.Steps.Add(new("下一步：增幅石 Augmentation Orb",
                     "魔法裝未滿 2 詞，加多 1 條詞綴（邊邊有空位出邊邊，唔使 Omen）。Greater/Perfect 增幅石最低詞綴等級 44/70，ilvl 要夠先用得。",
                     null, p.Augmentation,
-                    "出錯詞：PoE2 冇得重洗魔法裝，換底材重做，唔好用無效石救魔法裝（無效石貴過底材）。", "augmentation"));
+                    "出錯詞：PoE2 冇得重洗魔法裝，換底材重做，唔好用無效石救魔法裝（無效石貴過底材）。", "augmentation")
+                {
+                    FailOptions =
+                    {
+                        new(FailKind.Restart, "換底材重做", "PoE2 冇改造石／重鑄石，魔法裝出錯詞冇得重洗，換底材由蛻變重新嚟過。",
+                            new[] { "transmutation", "augmentation" },
+                            CostChaos: p.Transmutation + p.Augmentation > 0 ? p.Transmutation + p.Augmentation : null),
+                        new(FailKind.Danger, "唔好用無效石救", "無效石貴過底材，用嚟救魔法裝唔化算。",
+                            new[] { "annulment" }, CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                    },
+                });
                 r.TotalExpectedChaos += p.Augmentation;
             }
             // v1.7: total counts the Regal path only. The Essence alternative is
@@ -251,11 +336,24 @@ internal static class Planner
             r.Steps.Add(new("下一步：富豪石 Regal Orb（或 Essence 保底）",
                 "魔法 → 稀有，隨機加 1 條詞綴（Greater/Perfect 富豪石最低詞綴等級 35/50）。Lesser/普通/Greater Essence 同樣係魔法→稀有但保證出指定詞綴（視乎種類/部位），想要嘅詞有對應 Essence 就優先考慮；Perfect/Corrupted Essence 係對稀有裝隨機移除一條再加特殊保證詞，配 Omen of Sinistral/Dextral Crystallisation 可指定只移除前綴/後綴。注意一件裝同時只可以有一條 Essence 詞。" + essenceCost,
                 null, p.Regal,
-                "Regal 出垃圾詞：仲有空位就繼續 Exalt 補；冇空位就考慮無效石/混沌石，或者賣走止蝕重做。", "regal"));
+                "Regal 出垃圾詞：仲有空位就繼續 Exalt 補；冇空位就考慮無效石/混沌石，或者賣走止蝕重做。", "regal")
+            {
+                FailOptions =
+                {
+                    new(FailKind.Retry, "仲有空位：繼續 Exalt 補", "垃圾詞唔阻礙目標就照跟計劃落崇高石，唔使即刻救。",
+                        new[] { "exalted" }, CostChaos: p.Exalted > 0 ? p.Exalted : null),
+                    new(FailKind.Rescue, "冇空位：無效石騰位", "隨機移除一條，可能移除錯；配左旋／右旋廢止之兆指定移除邊邊。",
+                        new[] { "annulment", "omen-sinistral-annulment", "omen-dextral-annulment" },
+                        CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                    new(FailKind.StopLoss, "賣走止蝕重做", "救嘅成本接近重做就賣走換底材，唔好沉成本。",
+                        Array.Empty<string>(), Glyph: "賣"),
+                },
+            });
             r.TotalExpectedChaos += p.Regal;
             rarity = "Rare";
         }
 
+        double cumulative = 1.0; bool anyModelled = false;
         foreach (var (mod, prob) in missing)
         {
             bool isPrefix = mod.Side == "Prefix";
@@ -268,7 +366,20 @@ internal static class Planner
                 r.Steps.Add(new($"目標「{mod.Name}」：{(isPrefix ? "前綴" : "後綴")}已滿，要先騰位",
                     $"用無效石 Annulment Orb 隨機移除 1 條詞綴，移除到唔想要嗰條嘅機率約 {annulProb:0.#}%（{s.TotalMods} 條入面中 1 條）。想指定移除邊邊：配 Omen of Sinistral/Dextral Annulment 只移除前綴/後綴。破裂（Fractured）詞唔會被移除；褻瀆詞要用 Omen of Light 先指定到。另一招係混沌石 + Omen of Whittling：移除最低詞綴等級嗰條再加新詞。",
                     annulProb, p.Annulment,
-                    "Annul 移除錯目標詞：件裝價值大跌，停手評估——賣走止蝕通常好過再 Annul 賭。或者混沌石隨機移除一條再加一條新詞（唔係全洗）。", "annulment"));
+                    "Annul 移除錯目標詞：件裝價值大跌，停手評估——賣走止蝕通常好過再 Annul 賭。或者混沌石隨機移除一條再加一條新詞（唔係全洗）。", "annulment")
+                {
+                    FailProbPct = 100 - annulProb,
+                    CumulativeSuccessPct = (cumulative *= Math.Clamp(annulProb, 0.1, 100) / 100.0) * 100,
+                    FailOptions =
+                    {
+                        new(FailKind.StopLoss, "移除錯目標詞：停手止蝕", "件裝價值大跌，賣走通常好過再賭；先對比成品價再決定。",
+                            Array.Empty<string>(), Glyph: "賣"),
+                        new(FailKind.Danger, "唔好再 Annul 賭", "再移除一次又係隨機，好大機會再傷核心詞，成本疊加。",
+                            new[] { "annulment" }, CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                        new(FailKind.Rescue, "混沌石隨機換一條", "隨機移除一條再加新詞（唔係全洗）；配削切之兆移除最低等級詞。",
+                            new[] { "chaos", "omen-whittling" }, CostChaos: p.Chaos > 0 ? p.Chaos : null),
+                    },
+                });
                 r.TotalExpectedChaos += p.Annulment;
                 if (isPrefix) openP++; else openS++;
             }
@@ -290,10 +401,30 @@ internal static class Planner
                     ? $"兩邊都有空位，先食 Omen 鎖定只出{sideTw}，再用崇高石加詞。"
                     : $"{otherTw}已滿，崇高石只能加{sideTw}，唔使食 Omen，買咗係浪費。") +
                 $"Greater/Perfect 崇高石最低詞綴等級 35/50（件裝 ilvl 低過門檻用唔到），想避低階垃圾詞可考慮，貴啲；普通崇高石可以出任何 ilvl 容許嘅低階詞。估計命中機率 {prob:0.#}%（可喺左邊改，係估計值唔係官方權重），平均要試 {expectedAttempts:0.#} 次，每次成本約 {perAttempt:0.#} chaos 等值，預期成本約 {expected:0.#} chaos。" +
-                (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : "") + " 注意：崇高石失敗嗰次都會填滿一個空位，唔可以無限原地重試；預期成本係下限，未計滿位後無效/混沌救援成本，實際通常更高。",
+                (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : "") + " 累計到呢步（每個目標步試一次全部中）聯合機率見流程卡。 注意：崇高石失敗嗰次都會填滿一個空位，唔可以無限原地重試；預期成本係下限，未計滿位後無效/混沌救援成本，實際通常更高。",
                 prob, expected,
                 "出唔到想要：(1) 仲有空位→繼續 Exalt；(2) 滿位出垃圾→無效石移除（隨機，可能移除錯；配 Sinistral/Dextral Annulment 指定邊邊）；(3) 混沌石隨機移除一條再加新詞（配 Whittling 移除最低等級詞、配 Sinistral/Dextral Erasure 指定移除邊邊）；(4) 賣走止蝕買成品。每救一次成本都加，救之前對比成品價。",
-                needOmen ? (isPrefix ? "omen-sinistral" : "omen-dextral") : "exalted", false, expectedAttempts));
+                needOmen ? (isPrefix ? "omen-sinistral" : "omen-dextral") : "exalted", false, expectedAttempts)
+            {
+                FailProbPct = 100 - prob,
+                CumulativeSuccessPct = (cumulative *= Math.Clamp(prob, 0.1, 100) / 100.0) * 100,
+                FailOptions =
+                {
+                    new(FailKind.Retry, "仲有空位：繼續 Exalt", $"每次命中估計 {prob:0.#}%，失敗嗰次都會填一個空位，空位用晒就要救援或止蝕。",
+                        needOmen ? new[] { "exalted", isPrefix ? "omen-sinistral" : "omen-dextral" } : new[] { "exalted" },
+                        CostChaos: perAttempt > 0 ? perAttempt : null),
+                    new(FailKind.Rescue, "滿位出垃圾：無效石指定邊救援",
+                        $"配{(isPrefix ? "左旋" : "右旋")}廢止之兆只移除{sideTw}，但移除邊條仍然隨機，可能移除錯好詞。",
+                        new[] { "annulment", isPrefix ? "omen-sinistral-annulment" : "omen-dextral-annulment" },
+                        CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                    new(FailKind.Danger, "唔好亂用混沌石＋削切之兆",
+                        "削切移除最低詞綴等級嗰條，好多核心詞（例如 +近戰技能）等級唔高，好易中招令件裝價值大跌。",
+                        new[] { "chaos", "omen-whittling" },
+                        CostChaos: p.Chaos + p.OmenWhittling > 0 ? p.Chaos + p.OmenWhittling : null),
+                    new(FailKind.StopLoss, "賣走止蝕買成品", "救援成本加埋貴過成品就停，賣走止蝕直接買。",
+                        Array.Empty<string>(), Glyph: "賣"),
+                },
+            });
             r.TotalExpectedChaos += expected;
             if (isPrefix) openP--; else openS--;
         }
@@ -306,13 +437,35 @@ internal static class Planner
         r.Steps.Add(new("進階選項：褻瀆 Desecrated / 破裂 Fracturing（可選）",
             "Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）可加一條褻瀆詞，喺 Well of Souls 三揀一 reveal；一件裝只可有一條褻瀆詞，滿詞時會先隨機移除一條。Fracturing Orb 可鎖定一條詞（1.0 規則：稀有裝至少 4 條可破裂詞，褻瀆詞唔計），鎖啱核心詞之後再洗其他詞就安全好多，但鎖錯就冇得救，貴嘢先考慮。" + boneCost,
             null, p.BoneRib,
-            "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。", "desecrated", true));
+            "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。", "desecrated", true)
+        {
+            FailOptions =
+            {
+                new(FailKind.Accept, "三個都唔啱：揀最唔差嗰個", "唔想再投資就接受，褻瀆詞一件只可一條。",
+                    new[] { "desecrated" }),
+                new(FailKind.Rescue, "光明之兆＋無效石重試", "只移除褻瀆詞再入 Well of Souls 三揀一，成本再加一粒 Bone。",
+                    new[] { "omen-light", "annulment" }, CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                new(FailKind.Danger, "唔好亂破裂鎖錯詞", "Fracturing 鎖錯就冇得救，貴嘢先考慮，鎖之前確認核心詞。",
+                    new[] { "fracturing" }),
+            },
+        });
         r.Steps.Add(new("收尾：神聖石 Divine Orb（可選）",
             "只重 roll 現有詞綴數值，唔加唔減詞，亦唔會升 Tier——數值上限就係嗰條詞 Tier 嘅範圍，低 Tier 詞 Divine 幾多次都變唔到高 Tier。詞啱 Tier 啱、只係數值差先用。",
             null, p.Divine,
-            "Roll 到更差：可以再 Divine，但每次都係錢；唔好無限追完美 roll。", "divine", true));
+            "Roll 到更差：可以再 Divine，但每次都係錢；唔好無限追完美 roll。", "divine", true)
+        {
+            FailOptions =
+            {
+                new(FailKind.Retry, "Roll 差咗：再 Divine", "只重 roll 數值，唔升 Tier；每次都係錢，定個上限先好追。",
+                    new[] { "divine" }, CostChaos: p.Divine > 0 ? p.Divine : null),
+                new(FailKind.Accept, "接受停手", "數值夠用就停，唔好無限追完美 roll。",
+                    Array.Empty<string>(), Glyph: "停"),
+            },
+        });
         if (missing.Count == 0)
             r.Warnings.Add("冇揀目標詞綴，或者件裝已經有齊目標詞——唔使再做裝，考慮 Divine 執數值或直接用。");
+        anyModelled = r.Steps.Any(st => st.CumulativeSuccessPct is not null);
+        if (anyModelled) r.OverallSuccessPct = cumulative * 100;
         return r;
     }
 
