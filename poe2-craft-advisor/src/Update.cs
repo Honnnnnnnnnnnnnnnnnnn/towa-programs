@@ -15,7 +15,7 @@ internal sealed record UpdateManifest(string Name, string Version, string Downlo
 
 internal static class UpdateLogic
 {
-    public const string CurrentVersion = "1.11.1";
+    public const string CurrentVersion = "1.11.2";
     public const string ManifestUrl = "https://raw.githubusercontent.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/main/poe2-craft-advisor/version.json";
 
     public static UpdateManifest? ParseManifest(string json)

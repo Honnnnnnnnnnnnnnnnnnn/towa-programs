@@ -170,7 +170,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.11.1";
+        Text = "PoE2 做裝顧問 v1.11.2";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -187,14 +187,32 @@ internal sealed class MainForm : Form
 
         root.Controls.Add(BuildHeader(), 0, 0);
 
+        // v1.11.2 修啟動 crash（Lam crash.log 2026-12-29 22:04）：
+        // 唔可以喺 constructor 未 layout/DPI 縮放前設 Panel1MinSize/Panel2MinSize/SplitterDistance——
+        // 當時 SplitContainer 闊度仲係預設細尺寸，MinSize 總和超過闊度即拋
+        // InvalidOperationException: SplitterDistance must be between Panel1MinSize and Width - Panel2MinSize。
+        // 改為 Shown 後按實際闊度 clamp 先設（ConfigureSplit），resize 時再 clamp MinSize。
         var split = new SplitContainer
         {
-            Dock = DockStyle.Fill, SplitterDistance = 620, SplitterWidth = 8,
-            BackColor = Theme.Bg, Panel1MinSize = 480, Panel2MinSize = 420,
+            Dock = DockStyle.Fill, SplitterWidth = 8,
+            BackColor = Theme.Bg,
         };
         root.Controls.Add(split, 0, 1);
         BuildLeft(split.Panel1);
         BuildRight(split.Panel2);
+        bool splitConfigured = false;
+        split.SizeChanged += (_, _) =>
+        {
+            try
+            {
+                ConfigureSplit(split, setDistance: !splitConfigured);
+                // 未 layout 到足夠闊度前唔算完成，下次 resize 再試設目標距離
+                float scale = Math.Max(1f, split.DeviceDpi / 96f);
+                if (split.Width >= (480 + 420) * scale + split.SplitterWidth)
+                    splitConfigured = true;
+            }
+            catch (Exception ex) { CrashLog.Write("ConfigureSplit", ex); }
+        };
 
         _status.Dock = DockStyle.Fill;
         _status.BackColor = Theme.Card;
@@ -219,6 +237,42 @@ internal sealed class MainForm : Form
         };
     }
 
+    /// <summary>
+    /// 按 SplitContainer 實際闊度安全設定 MinSize 同 SplitterDistance（v1.11.2）。
+    /// 次序關鍵：先將 MinSize 降到 0，先至郁 SplitterDistance，最後先升返 MinSize——
+    /// 任何一步都唔會違反 Panel1MinSize ≤ SplitterDistance ≤ Width - Panel2MinSize。
+    /// 目標值按 DPI 縮放（Lam 4K 高 DPI）；闊度唔夠時 MinSize 按比例縮，永遠唔拋例外。
+    /// setDistance=false（resize）只 clamp MinSize，唔郁用戶拖好嘅分隔位置。
+    /// </summary>
+    private static void ConfigureSplit(SplitContainer split, bool setDistance)
+    {
+        int width = split.Width;
+        if (width <= 0) return;
+        float scale = Math.Max(1f, split.DeviceDpi / 96f);
+        int wantP1 = (int)Math.Round(480 * scale);
+        int wantP2 = (int)Math.Round(420 * scale);
+        int avail = width - split.SplitterWidth;
+        if (avail <= 0) return;
+        int p1 = wantP1, p2 = wantP2;
+        if (p1 + p2 > avail)
+        {
+            // 闊度唔夠：按比例縮細兩個 MinSize，保證總和 ≤ 可用闊度
+            double ratio = (double)avail / (p1 + p2);
+            p1 = Math.Max(0, (int)Math.Floor(p1 * ratio));
+            p2 = Math.Max(0, avail - p1);
+        }
+        int desired = setDistance
+            ? (int)Math.Round(620 * scale)
+            : split.SplitterDistance;
+        int distance = Math.Clamp(desired, p1, Math.Max(p1, width - p2));
+        // 先降 MinSize 到 0（降細永遠安全），再設距離，最後升返 MinSize
+        if (split.Panel1MinSize != 0) split.Panel1MinSize = 0;
+        if (split.Panel2MinSize != 0) split.Panel2MinSize = 0;
+        if (split.SplitterDistance != distance) split.SplitterDistance = distance;
+        if (split.Panel1MinSize != p1) split.Panel1MinSize = p1;
+        if (split.Panel2MinSize != p2) split.Panel2MinSize = p2;
+    }
+
     private Control BuildHeader()
     {
         var header = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Padding = new Padding(24, 8, 24, 8) };
@@ -229,7 +283,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.11.1｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
+            Text = "v1.11.2｜路線比較（褻瀆/重鑄/Essence/同類Omen，最大機率vs成本，太貴唔推薦）· 真詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };

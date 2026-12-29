@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.11.1",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.11.1/PoE2CraftAdvisor-Windows-x64-v1.11.1.zip",
-  "sha256": "c5e767a7dbee12f34c8ec91416847075440ff93dc11d1ee319fb708b1bc3c733",
-  "notes": "v1.11.1 啟動防護：Lam 報開程式冇反應。加全域例外處理——任何啟動/介面錯誤彈訊息並寫 log（%LOCALAPPDATA%\\PoE2CraftAdvisor\\crash.log），唔再 silent 死；啟動步驟容錯。下載後請成個 zip 解壓先開 exe（唔好喺 zip 入面直接開，唔好淨係拎 exe 出嚟，旁邊 DLL 要一齊）。",
+  "version": "1.11.2",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.11.2/PoE2CraftAdvisor-Windows-x64-v1.11.2.zip",
+  "sha256": "",
+  "notes": "v1.11.2 修啟動 crash：MainForm 未 layout 前設定 SplitContainer MinSize/SplitterDistance 拋例外導致開唔到程式（crash.log 確定）；改為按實際闊度+DPI clamp 延遲設定，resize 再 clamp。連 v1.11.1 啟動錯誤彈窗+log。",
   "date": "2026-12-29"
 }
