@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.7.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.7.0/PoE2CraftAdvisor-Windows-x64-v1.7.0.zip",
-  "sha256": "",
+  "sha256": "e92455fd35406dd47c984da3a83f3eb9e2697b7afa35258528060133562dab76",
   "notes": "v1.7：成本誠實度修正——Essence 步驟分開用 Essence 價（Greater Body 代表，查唔到標未計，唔冒充 Regal 價）；Desecrated Bone 計入 Preserved Rib/Jawbone/Collarbone 價（可選，未入總成本）；預期成本/模擬 p90 明確標下限（未計滿位救援 annul/chaos/重做、Gold fee、可選步驟、spread）；材料價標 poe.ninja 單一參考價非即時買入價。測試 125/125。",
   "date": "2026-12-29"
 }
