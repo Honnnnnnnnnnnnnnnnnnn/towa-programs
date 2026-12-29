@@ -137,7 +137,7 @@ internal static class Catalog
     public static readonly TargetMod[] Targets =
     {
         new("最大生命 Maximum Life", "Prefix", new[]{"maximum Life","最大生命"}, "explicit.stat_3299347043", 8, "Essence of the Body 可保底（待核實等級）"),
-        new("% 物理傷害 increased Physical Damage", "Prefix", new[]{"increased Physical Damage","物理傷害提高","增加物理傷害"}, "", 6, "武器核心前綴"),
+        new("% 物理傷害 increased Physical Damage", "Prefix", new[]{"increased Physical Damage","物理傷害提高","增加物理傷害","%物理傷害","% 物理傷害","IPD"}, "", 6, "武器核心前綴"),
         new("Flat 物理傷害 Adds Physical Damage", "Prefix", new[]{"Physical Damage to Attacks","附加物理傷害","物理傷害至攻擊"}, "", 6, "武器核心前綴"),
         new("% 護甲 increased Armour", "Prefix", new[]{"increased Armour","護甲提高","% 護甲值"}, "", 8, ""),
         new("Flat 護甲/閃避/ES", "Prefix", new[]{"to Armour","to Evasion","to maximum Energy Shield"}, "", 8, ""),

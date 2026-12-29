@@ -172,7 +172,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.12.0";
+        Text = "PoE2 做裝顧問 v1.12.1";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -285,7 +285,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.12.0｜路線比較 · 每步快取停手檢查 · ilvl≤64 檔次與高 Tier 警告 · 詞綴池成功率 · 互動逐步",
+            Text = "v1.12.1｜路線比較 · 每步快取停手檢查 · ilvl≤64 檔次與高 Tier 警告 · 詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -927,11 +927,9 @@ internal sealed class MainForm : Form
     {
         var session = EnsureSession();
         var option = _actualAffix.SelectedItem as ActualOption;
-        string side = _actualSide.SelectedItem?.ToString() == "後綴" ? "Suffix" : "Prefix";
-        string text = _actualValue.Text.Trim();
-        string family = "";
-        if (text.Length == 0 && option is not null) { text = option.Text; side = option.Side; family = option.Family; }
-        else if (option is not null && option.Side == side) family = option.Family;
+        string selectedSide = _actualSide.SelectedItem?.ToString() == "後綴" ? "Suffix" : "Prefix";
+        var (side, text, family) = CraftSession.ResolveActualInput(
+            session, selectedSide, option?.Side, option?.Text, option?.Family, _actualValue.Text);
         int? tier = _actualTier.Value > 0 ? (int)_actualTier.Value : null;
         var step = session.CurrentStep(Prices());
         string action = step is not null ? MaterialCatalog.Label(step.MaterialId) : "落材料";
