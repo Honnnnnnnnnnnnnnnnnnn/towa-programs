@@ -22,11 +22,20 @@ internal sealed class ItemInfo
         && (m.Header.Contains("Prefix") || m.Header.Contains("前綴")));
     public int DesecratedSuffixCount => Mods.Count(m => m.Kind == "Desecrated"
         && (m.Header.Contains("Suffix") || m.Header.Contains("後綴")));
-    public bool HasFractured => Mods.Any(m => m.Header.Contains("Fractured") || m.Header.Contains("破裂")
-        || m.Text.Contains("(fractured)", StringComparison.OrdinalIgnoreCase) || m.Text.Contains("(破裂)"));
-    public bool HasEssenceMod => Mods.Any(m => m.Header.Contains("Essence") || m.Header.Contains("精髓")
+    public static bool IsModFractured(ModLine m) =>
+        m.Header.Contains("Fractured") || m.Header.Contains("破裂")
+        || m.Text.Contains("(fractured)", StringComparison.OrdinalIgnoreCase) || m.Text.Contains("(破裂)");
+    public static bool IsModEssence(ModLine m) =>
+        m.Header.Contains("Essence") || m.Header.Contains("精髓")
         || m.Header.Contains("Crafted") || m.Header.Contains("工藝")
-        || m.Text.Contains("(crafted)", StringComparison.OrdinalIgnoreCase));
+        || m.Text.Contains("(crafted)", StringComparison.OrdinalIgnoreCase)
+        || m.Text.Contains("(essence)", StringComparison.OrdinalIgnoreCase)
+        || m.Text.Contains("(精髓)") || m.Text.Contains("(工藝)");
+    public List<string> ImplicitMods => Mods.Where(m => m.Kind == "Implicit").Select(m => m.Text).ToList();
+    public List<string> RuneMods => Mods.Where(m => m.Kind == "Rune").Select(m => m.Text).ToList();
+    public List<string> EnchantMods => Mods.Where(m => m.Kind == "Enchant").Select(m => m.Text).ToList();
+    public bool HasFractured => Mods.Any(IsModFractured);
+    public bool HasEssenceMod => Mods.Any(IsModEssence);
     public bool HasSideInfo => Mods.Any(m => m.Kind is "Prefix" or "Suffix");
     public (int maxP, int maxS) SlotCaps() =>
         (ItemClass.Contains("Jewel") || ItemClass.Contains("珠寶")) && Rarity is "Rare" or "稀有" ? (2, 2)
@@ -291,6 +300,9 @@ internal sealed class CraftState
     public bool HasFractured;     // fractured item cannot be Forgemarked/fractured again
     public bool HasEssenceMod;    // one essence (crafted) mod per item
     public int PrefixMods, SuffixMods; // present counts per side (chaos/fracture odds)
+    // v2.0: families explicitly locked by fracture (protects weak-tier replacement routes)
+    public HashSet<string> FracturedFamilies = new();
+    public int FracturedPrefixMods, FracturedSuffixMods;
 }
 
 internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 0 = unknown (未計, never substituted)
@@ -307,6 +319,7 @@ internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 
     // v1.11/v1.12 route materials (0 = unknown, cost shown 未計, never invented)
     public double GreaterExalted, PerfectExalted;
     public double OmenHomogenising, OmenNecromancy, OmenNecromancyDextral, OmenEchoes, OmenLight, OmenErasure, OmenErasureDextral;
+    public double OmenCrystallisationSinistral, OmenCrystallisationDextral;
     public double BoneAncient, PerfectEssence, Fracturing, ForgemarkGreater, ForgemarkPerfect;
     // v1.12 live-verified Forgemarks per slot (poe.ninja Forgemarks category):
     // ilvl<=64 cheap: Crimson Iron / Scarlet Hide / Vermilion Gold
@@ -319,11 +332,18 @@ internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 
     public double ForgemarkRawBloodstone;
     public double BaseItem; // one extra same-base item for 3-to-1 reforging
     public double DivineInChaos, ExaltedInChaos; // for converting listing prices
+    public CurrencyPrices Clone() => (CurrencyPrices)MemberwiseClone();
 }
 
 internal sealed record CraftTarget(string Name, string Side, string TradeStatId, string Note,
-    string Family = "", string[]? Keywords = null)
+    string Family = "", string[]? Keywords = null, int? MinTier = null)
 {
+    public string TierRequirementLabel => MinTier switch
+    {
+        null => "任何 Tier",
+        <= 1 => "T1",
+        var n => $"T{n}+",
+    };
     public static CraftTarget From(TargetMod t) => new(t.Name, t.Side, t.TradeStatId, t.Note, "", t.Keywords);
 }
 
@@ -345,6 +365,17 @@ internal sealed record PlanStep(string Title, string Detail, double? ProbPct, do
     public string ProbDetail { get; init; } = "";
     /// <summary>v1.10: one-line pool formula for the flow card.</summary>
     public string ProbShort { get; init; } = "";
+    // v2.0 dynamic route engine metadata (optional so legacy Build() stays clean)
+    public string[] MaterialIds { get; init; } = Array.Empty<string>();
+    public string SelectedRouteId { get; init; } = "";
+    public string SelectedRouteName { get; init; } = "";
+    public int? TargetIndex { get; init; }
+    public double? AttemptCostChaos { get; init; }
+    public bool TooExpensive { get; init; }
+    public string CostWarning { get; init; } = "";
+    public List<RouteOption> RouteOptions { get; init; } = new();
+    public string RouteSummary { get; init; } = "";
+    public string? RouteBestValueAltId { get; init; }
 }
 
 /// <summary>How a failure branch should be presented (colour + symbol + label, never colour alone).</summary>
@@ -778,6 +809,512 @@ internal static class Planner
         }
         return new StepCheckpoint(false, true,
             $"✓ 可繼續：呢步約 {stepExpectedChaos:0.#}c｜剩餘約 {remainingCumulativeChaos:0.#}c ≤ 成品 {fin:0.#}c（{ts}）");
+    }
+
+    // ---------- v2.0 動態路線規劃引擎 ----------
+    /// <summary>
+    /// 逐步呼叫 RoutePlanner.Compare，按 routeOverrides[stepIndex] → cmp.Recommended → fallback 組成動態計劃。
+    /// 隨每步選用路線推進 DesecratedCount / HasFractured / HasEssenceMod / OpenPrefix / OpenSuffix / PresentFamilies。
+    /// </summary>
+    public static PlanResult BuildDynamic(
+        CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p,
+        RouteMode mode, double? cheapestFinishedChaos = null,
+        IReadOnlyDictionary<int, string>? routeOverrides = null)
+    {
+        var r = new PlanResult();
+        if (s.Corrupted)
+        {
+            r.Warnings.Add("件裝已汙染（Corrupted）：一般貨幣唔可以再改詞綴，唔好再投資，直接買成品或換底材。");
+            return r;
+        }
+        string rarity = ItemParser.NormalizeRarity(s.Rarity);
+        if (rarity == "Unique")
+        {
+            r.Warnings.Add("件裝係 Unique（傳奇）：大部分做裝貨幣唔可以改佢嘅詞綴，唔好跟呢個計劃落貨幣。想改數值先查該 Unique 容許邊啲貨幣。");
+            return r;
+        }
+
+        int rareCap = s.ClassKey.StartsWith("jewel") ? 2 : 3;
+        var sim = new CraftState
+        {
+            Rarity = rarity,
+            OpenPrefix = s.OpenPrefix,
+            OpenSuffix = s.OpenSuffix,
+            TotalMods = s.TotalMods,
+            Corrupted = s.Corrupted,
+            ClassKey = s.ClassKey,
+            ItemLevel = s.ItemLevel,
+            PresentFamilies = s.PresentFamilies.ToList(),
+            DesecratedCount = s.DesecratedCount,
+            HasFractured = s.HasFractured,
+            HasEssenceMod = s.HasEssenceMod,
+            PrefixMods = s.PrefixMods,
+            SuffixMods = s.SuffixMods,
+            FracturedFamilies = new HashSet<string>(s.FracturedFamilies),
+            FracturedPrefixMods = s.FracturedPrefixMods,
+            FracturedSuffixMods = s.FracturedSuffixMods,
+        };
+
+        var remaining = targets.Select((t, idx) => (Idx: idx, Mod: t.mod, Prob: t.probPct)).ToList();
+
+        if (sim.Rarity == "Normal")
+        {
+            r.Steps.Add(new("第 1 步：蛻變石 Transmutation Orb",
+                "白色底材 → 魔法裝，隨機加 1 條詞綴（前綴或後綴）。Greater/Perfect 蛻變石最低詞綴等級 44/70。PoE2 冇改造石／重鑄石，出唔到目標詞就換底材。",
+                null, p.Transmutation,
+                "出唔到目標：換新底材重新蛻變，呢個階段成本最低，唔好用貴貨幣救。", "transmutation")
+            {
+                MaterialIds = new[] { "transmutation" },
+                AttemptCostChaos = p.Transmutation > 0 ? p.Transmutation : null,
+                FailOptions =
+                {
+                    new(FailKind.Restart, "換新底材重新蛻變", "魔法裝冇得重洗；換底材最抵。",
+                        new[] { "transmutation" }, CostChaos: p.Transmutation > 0 ? p.Transmutation : null),
+                    new(FailKind.Danger, "唔好用貴貨幣救魔法裝", "無效石／混沌石成本貴過換底材好多倍。",
+                        new[] { "annulment", "chaos" }),
+                },
+            });
+            r.TotalExpectedChaos += p.Transmutation;
+            sim.Rarity = "Magic";
+            sim.OpenPrefix = Math.Max(0, sim.OpenPrefix);
+            sim.OpenSuffix = Math.Max(0, sim.OpenSuffix);
+        }
+
+        if (sim.Rarity == "Magic")
+        {
+            if (sim.TotalMods < 2)
+            {
+                r.Steps.Add(new("下一步：增幅石 Augmentation Orb",
+                    "魔法裝未滿 2 詞，加多 1 條詞綴（邊邊有空位出邊邊，唔使 Omen）。Greater/Perfect 增幅石最低詞綴等級 44/70。",
+                    null, p.Augmentation,
+                    "出錯詞：PoE2 魔法裝冇得重洗，換底材重做。", "augmentation")
+                {
+                    MaterialIds = new[] { "augmentation" },
+                    AttemptCostChaos = p.Augmentation > 0 ? p.Augmentation : null,
+                    FailOptions =
+                    {
+                        new(FailKind.Restart, "換底材重做", "由蛻變重新嚟過。",
+                            new[] { "transmutation", "augmentation" },
+                            CostChaos: p.Transmutation + p.Augmentation > 0 ? p.Transmutation + p.Augmentation : null),
+                        new(FailKind.Danger, "唔好用無效石救", "無效石貴過底材。",
+                            new[] { "annulment" }, CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                    },
+                });
+                r.TotalExpectedChaos += p.Augmentation;
+                if (sim.OpenPrefix > 0) { sim.OpenPrefix--; sim.PrefixMods++; sim.TotalMods++; }
+                else if (sim.OpenSuffix > 0) { sim.OpenSuffix--; sim.SuffixMods++; sim.TotalMods++; }
+                else { sim.TotalMods = 2; }
+            }
+
+            // 檢查第一個目標有冇 Greater Essence 保底可用於魔法 → 稀有
+            bool handledByEssence = false;
+            if (remaining.Count > 0 && !sim.HasEssenceMod)
+            {
+                var first = remaining[0];
+                int stepIdx = r.Steps.Count;
+                var essCmp = RoutePlanner.Compare(sim, first.Mod, first.Prob, p, mode, cheapestFinishedChaos);
+                RouteOption? essOpt = null;
+                if (routeOverrides is not null && routeOverrides.TryGetValue(stepIdx, out var ovId))
+                    essOpt = essCmp.Routes.FirstOrDefault(x => x.Id == ovId && !x.IsReferenceOnly && x.Id == "essence-greater");
+                else if (essCmp.Recommended?.Id == "essence-greater")
+                    essOpt = essCmp.Recommended;
+
+                if (essOpt is not null)
+                {
+                    handledByEssence = true;
+                    double expCost = essOpt.ExpectedCostChaos ?? 0;
+                    r.Steps.Add(new($"目標「{first.Mod.Name}」：{essOpt.Name}",
+                        $"{essOpt.Detail} {essOpt.CostNote}",
+                        essOpt.SuccessPct, expCost,
+                        essOpt.Risk, essOpt.IconIds.FirstOrDefault() ?? "essence-greater", false, 1)
+                    {
+                        MaterialIds = essOpt.IconIds.Length > 0 ? essOpt.IconIds : new[] { "essence-greater" },
+                        SelectedRouteId = essOpt.Id,
+                        SelectedRouteName = essOpt.Name,
+                        TargetIndex = first.Idx,
+                        AttemptCostChaos = essOpt.AttemptCostChaos,
+                        TooExpensive = essOpt.TooExpensive,
+                        CostWarning = essOpt.TooExpensive ? essOpt.CostNote : "",
+                        RouteOptions = essCmp.Routes,
+                        RouteSummary = essCmp.Summary,
+                        RouteBestValueAltId = essCmp.BestValueAlternative?.Id,
+                        FailProbPct = essOpt.SuccessPct is { } sp ? Math.Max(0, 100 - sp) : null,
+                        CumulativeSuccessPct = essOpt.SuccessPct,
+                        ProbDetail = essOpt.Detail,
+                        ProbShort = essOpt.SuccessPct is { } sps ? $"Essence 保底 {FormatPct(sps)}" : "固定階數參考",
+                        FailOptions =
+                        {
+                            new(FailKind.Accept, "保底升稀有完成", "已用唯一 Essence 位，進入稀有裝後續步驟。",
+                                new[] { "essence-greater" }),
+                            new(FailKind.StopLoss, "貴過成品直接買", "落手前先比較成品 instant buyout 價。",
+                                Array.Empty<string>(), Glyph: "賣"),
+                        },
+                    });
+                    r.TotalExpectedChaos += expCost;
+                    if (essOpt.TooExpensive) r.Warnings.Add($"步驟 {stepIdx + 1}「{essOpt.Name}」成本超標：{essOpt.CostNote}");
+                    sim.HasEssenceMod = true;
+                    sim.Rarity = "Rare";
+                    bool fPrefix = first.Mod.Side == "Prefix";
+                    if (fPrefix) sim.PrefixMods++; else sim.SuffixMods++;
+                    sim.TotalMods++;
+                    sim.OpenPrefix = Math.Max(0, rareCap - sim.PrefixMods);
+                    sim.OpenSuffix = Math.Max(0, rareCap - sim.SuffixMods);
+                    string? fFam = sim.ClassKey.Length > 0 ? AffixDb.ResolveTargetFamily(sim.ClassKey, first.Mod) : null;
+                    if (fFam is not null && !sim.PresentFamilies.Contains(fFam)) sim.PresentFamilies.Add(fFam);
+                    remaining.RemoveAt(0);
+                }
+            }
+
+            if (!handledByEssence)
+            {
+                string essenceCost = p.Essence > 0
+                    ? $"改用 Essence 保底價約 {p.Essence:0.###} chaos（Greater Body 代表）。"
+                    : "Essence 價未計（查唔到／未填）。";
+                r.Steps.Add(new("下一步：富豪石 Regal Orb（或 Essence 保底）",
+                    "魔法 → 稀有，隨機加 1 條詞綴（Greater/Perfect 富豪石最低詞綴等級 35/50）。" + essenceCost,
+                    null, p.Regal,
+                    "Regal 出垃圾詞：仲有空位就繼續；滿位考慮無效石／混沌石／重鑄或止蝕。", "regal")
+                {
+                    MaterialIds = new[] { "regal" },
+                    AttemptCostChaos = p.Regal > 0 ? p.Regal : null,
+                    FailOptions =
+                    {
+                        new(FailKind.Retry, "仲有空位：繼續按計劃做", "垃圾詞唔阻目標就繼續。",
+                            new[] { "exalted" }, CostChaos: p.Exalted > 0 ? p.Exalted : null),
+                        new(FailKind.Rescue, "冇空位：無效石騰位", "配廢止之兆指定移除邊。",
+                            new[] { "annulment", "omen-sinistral-annulment", "omen-dextral-annulment" },
+                            CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                        new(FailKind.StopLoss, "賣走止蝕重做", "救貴過重做就換底材。",
+                            Array.Empty<string>(), Glyph: "賣"),
+                    },
+                });
+                r.TotalExpectedChaos += p.Regal;
+                sim.Rarity = "Rare";
+                sim.OpenPrefix = Math.Max(sim.OpenPrefix, rareCap - 1);
+                sim.OpenSuffix = Math.Max(sim.OpenSuffix, rareCap - 1);
+                sim.TotalMods = Math.Max(sim.TotalMods, rareCap * 2 - sim.OpenPrefix - sim.OpenSuffix);
+            }
+        }
+
+        double cumulative = 1.0;
+        bool anyModelled = r.Steps.Any(st => st.CumulativeSuccessPct is not null);
+        if (anyModelled)
+            cumulative = r.Steps.Last(st => st.CumulativeSuccessPct is not null).CumulativeSuccessPct!.Value / 100.0;
+        bool desecratedUsedInMain = false;
+
+        foreach (var (ti, mod, fallbackProb) in remaining)
+        {
+            int stepIndex = r.Steps.Count;
+            bool isPrefix = mod.Side == "Prefix";
+            string sideTw = isPrefix ? "前綴" : "後綴";
+            string? family = sim.ClassKey.Length > 0 ? AffixDb.ResolveTargetFamily(sim.ClassKey, mod) : null;
+            bool targetWasPresent = family is not null && sim.PresentFamilies.Contains(family);
+            int open = isPrefix ? sim.OpenPrefix : sim.OpenSuffix;
+
+            var cmp = RoutePlanner.Compare(sim, mod, fallbackProb, p, mode, cheapestFinishedChaos);
+            RouteOption? selected = null;
+            bool isOverride = false;
+            if (routeOverrides is not null && routeOverrides.TryGetValue(stepIndex, out var overrideId) && overrideId.Length > 0)
+            {
+                var found = cmp.Routes.FirstOrDefault(x => x.Id == overrideId && !x.IsReferenceOnly);
+                if (found is not null) { selected = found; isOverride = true; }
+            }
+            selected ??= cmp.Recommended;
+
+            if (selected is null)
+            {
+                string warnMsg = cmp.Summary.Length > 0 ? cmp.Summary : "冇可推薦路線，建議買成品或換底材。";
+                r.Warnings.Add($"目標「{mod.Name}（{mod.TierRequirementLabel}）」：{warnMsg}");
+                r.Steps.Add(new($"目標「{mod.Name}（{mod.TierRequirementLabel}）」：冇推薦路線",
+                    warnMsg, null, 0,
+                    "所有候選路線均太貴、唔適用或底材 ilvl 唔夠，建議直接買成品或手動揀候選路線。",
+                    "", false, 0)
+                {
+                    MaterialIds = Array.Empty<string>(),
+                    SelectedRouteId = "",
+                    SelectedRouteName = "",
+                    TargetIndex = ti,
+                    AttemptCostChaos = null,
+                    TooExpensive = true,
+                    CostWarning = warnMsg,
+                    RouteOptions = cmp.Routes,
+                    RouteSummary = cmp.Summary,
+                    RouteBestValueAltId = cmp.BestValueAlternative?.Id,
+                    ProbDetail = warnMsg,
+                    ProbShort = "無推薦路線（見候選）",
+                    FailOptions =
+                    {
+                        new(FailKind.StopLoss, "直接買成品", "目前預期成本高過成品或無合適路線。",
+                            Array.Empty<string>(), Glyph: "賣"),
+                    },
+                });
+                continue;
+            }
+
+            double? prob = selected.SuccessPct;
+            double expectedAttempts = prob is > 0 ? 100.0 / prob.Value : 0;
+            double expectedCost = selected.AttemptCostChaos is { } ac && prob is > 0 ? ac * expectedAttempts : 0;
+            string[] matIds = selected.IconIds.Length > 0 ? selected.IconIds : Array.Empty<string>();
+            string primaryMat = matIds.Length > 0 ? matIds[0] : "";
+            string overrideTag = isOverride ? "（手動指定路線）" : "";
+            string costWarn = selected.TooExpensive ? selected.CostNote : "";
+            if (selected.TooExpensive)
+                r.Warnings.Add($"目標「{mod.Name}（{mod.TierRequirementLabel}）」首選「{selected.Name}」成本超標：{selected.CostNote}");
+            if (prob is 0)
+                r.Warnings.Add($"目標「{mod.Name}（{mod.TierRequirementLabel}）」成功率 0%：可能底材 ilvl 唔夠出要求嘅 Tier 或該詞已被鎖死。");
+
+            double? stepCum = null;
+            if (prob is { } pv)
+            {
+                anyModelled = true;
+                cumulative *= Math.Clamp(pv, 0, 100) / 100.0;
+                stepCum = cumulative * 100.0;
+            }
+            string probShort = prob is { } ps
+                ? $"{selected.Name}：{FormatPct(ps)}" + (selected.AttemptCostChaos is null ? "（價未知未計）" : "")
+                : "未模型化";
+            string detail =
+                $"{selected.Detail} {selected.CostNote}" +
+                (prob is > 0 ? $" 單次成功率 {FormatPct(prob.Value)}，平均約 {expectedAttempts:0.#} 次" +
+                    (selected.AttemptCostChaos is { } a2 ? $"，單次約 {a2:0.###}c，預期約 {expectedCost:0.#}c。" : "，材料價未知未計。") : "") +
+                (mod.Note.Length > 0 ? $" 備註：{mod.Note}。" : "");
+
+            var failOpts = BuildDynamicFailOptions(selected, isPrefix, sideTw, prob, p);
+            r.Steps.Add(new($"目標「{mod.Name}（{mod.TierRequirementLabel}）」：{selected.Name}{overrideTag}",
+                detail, prob, expectedCost, selected.Risk, primaryMat, false, expectedAttempts)
+            {
+                MaterialIds = matIds,
+                SelectedRouteId = selected.Id,
+                SelectedRouteName = selected.Name,
+                TargetIndex = ti,
+                AttemptCostChaos = selected.AttemptCostChaos,
+                TooExpensive = selected.TooExpensive,
+                CostWarning = costWarn,
+                RouteOptions = cmp.Routes,
+                RouteSummary = cmp.Summary,
+                RouteBestValueAltId = cmp.BestValueAlternative?.Id,
+                FailProbPct = prob is { } pf ? Math.Max(0, 100 - pf) : null,
+                CumulativeSuccessPct = stepCum,
+                ProbDetail = selected.Detail,
+                ProbShort = probShort,
+                FailOptions = failOpts,
+            });
+            r.TotalExpectedChaos += expectedCost;
+
+            // 按實際選用路線推進模擬狀態（限制單次機制）
+            if (selected.Id.StartsWith("forgemark", StringComparison.Ordinal))
+            {
+                sim.HasFractured = true;
+                if (family is not null)
+                {
+                    if (!targetWasPresent)
+                    {
+                        var sideJunk = sim.PresentFamilies
+                            .FirstOrDefault(f => AffixDb.FamilyOf(sim.ClassKey, f)?.Side == mod.Side && f != family);
+                        if (sideJunk is not null) sim.PresentFamilies.Remove(sideJunk);
+                        sim.PresentFamilies.Add(family);
+                    }
+                    sim.FracturedFamilies.Add(family);
+                }
+            }
+            else if (selected.Id.StartsWith("desecrated", StringComparison.Ordinal))
+            {
+                sim.DesecratedCount++;
+                desecratedUsedInMain = true;
+                if (open > 0)
+                {
+                    if (isPrefix) { sim.OpenPrefix--; sim.PrefixMods++; }
+                    else { sim.OpenSuffix--; sim.SuffixMods++; }
+                    sim.TotalMods++;
+                }
+                if (family is not null && !sim.PresentFamilies.Contains(family))
+                    sim.PresentFamilies.Add(family);
+            }
+            else if (selected.Id.StartsWith("essence", StringComparison.Ordinal))
+            {
+                sim.HasEssenceMod = true;
+                if (family is not null && !sim.PresentFamilies.Contains(family))
+                    sim.PresentFamilies.Add(family);
+            }
+            else if (selected.Id == "chaos-erasure")
+            {
+                if (family is not null && !sim.PresentFamilies.Contains(family))
+                    sim.PresentFamilies.Add(family);
+            }
+            else if (selected.Id == "reforge-bench")
+            {
+                sim.PresentFamilies = family is not null ? new List<string> { family } : new List<string>();
+                sim.DesecratedCount = 0;
+                sim.HasFractured = false;
+                sim.HasEssenceMod = false;
+                sim.FracturedFamilies.Clear();
+                sim.FracturedPrefixMods = 0;
+                sim.FracturedSuffixMods = 0;
+                sim.PrefixMods = family is not null && isPrefix ? 1 : 0;
+                sim.SuffixMods = family is not null && !isPrefix ? 1 : 0;
+                sim.TotalMods = sim.PrefixMods + sim.SuffixMods;
+                sim.OpenPrefix = Math.Max(0, rareCap - sim.PrefixMods);
+                sim.OpenSuffix = Math.Max(0, rareCap - sim.SuffixMods);
+            }
+            else if (selected.Id.StartsWith("exalt", StringComparison.Ordinal))
+            {
+                if (open > 0)
+                {
+                    if (isPrefix) { sim.OpenPrefix--; sim.PrefixMods++; }
+                    else { sim.OpenSuffix--; sim.SuffixMods++; }
+                    sim.TotalMods++;
+                }
+                if (family is not null && !sim.PresentFamilies.Contains(family))
+                    sim.PresentFamilies.Add(family);
+            }
+        }
+
+        // 若主線未用褻瀆且裝上未有褻瀆詞，加可選褻瀆步
+        if (sim.DesecratedCount == 0 && !desecratedUsedInMain)
+        {
+            double stepBoneCost = s.ClassKey.Length > 0 ? RoutePlanner.BonePrice(s.ClassKey, p) : p.BoneRib;
+            string boneIcon = s.ClassKey.Length > 0 ? RoutePlanner.BoneIconId(s.ClassKey) : "bone-rib";
+            r.Steps.Add(new("進階選項：褻瀆 Desecrated / 破裂 Fracturing（可選）",
+                "Bone（武器 Jawbone、防具 Rib、飾物/腰帶 Collarbone、珠寶 Cranium）喺 Well of Souls 三揀一 reveal（一件限一條，滿詞先隨機移一條）。Fracturing Orb 需 ≥4 條可破裂詞（褻瀆唔計）。" +
+                (stepBoneCost > 0 ? $" 對應 Bone 約 {stepBoneCost:0.###}c（可選未入總成本）。" : " Bone 價未計。"),
+                null, stepBoneCost,
+                "褻瀆三揀一唔啱：用 Omen of Light + 無效石移除褻瀆詞再試。", boneIcon, true)
+            {
+                MaterialIds = new[] { boneIcon, "fracturing" },
+                AttemptCostChaos = stepBoneCost > 0 ? stepBoneCost : null,
+                FailOptions =
+                {
+                    new(FailKind.Accept, "三個都唔啱：揀最唔差嗰個", "一件裝只可一條褻瀆詞。",
+                        new[] { boneIcon }),
+                    new(FailKind.Rescue, "光明之兆＋無效石重試", "只移除褻瀆詞再試。",
+                        new[] { "omen-light", "annulment" }, CostChaos: p.Annulment > 0 ? p.Annulment : null),
+                    new(FailKind.Danger, "唔好亂破裂鎖錯詞", "Fracturing 鎖錯就冇得救。",
+                        new[] { "fracturing" }),
+                },
+            });
+        }
+
+        r.Steps.Add(new("收尾：神聖石 Divine Orb（可選）",
+            "只重 roll 現有詞綴數值，唔加唔減詞，亦唔會升 Tier。",
+            null, p.Divine,
+            "Roll 差咗可以再 Divine，定好預算上限。", "divine", true)
+        {
+            MaterialIds = new[] { "divine" },
+            AttemptCostChaos = p.Divine > 0 ? p.Divine : null,
+            FailOptions =
+            {
+                new(FailKind.Retry, "Roll 差咗：再 Divine", "只重 roll 數值，唔升 Tier。",
+                    new[] { "divine" }, CostChaos: p.Divine > 0 ? p.Divine : null),
+                new(FailKind.Accept, "接受停手", "夠用就停。",
+                    Array.Empty<string>(), Glyph: "停"),
+            },
+        });
+
+        if (remaining.Count == 0)
+            r.Warnings.Add("冇揀目標詞綴，或者件裝已經齊晒達標目標詞——唔使再做裝，考慮 Divine 或直接用。");
+        if (anyModelled) r.OverallSuccessPct = cumulative * 100.0;
+        return r;
+    }
+
+    private static List<FailOption> BuildDynamicFailOptions(
+        RouteOption sel, bool isPrefix, string sideTw, double? prob, CurrencyPrices p)
+    {
+        var list = new List<FailOption>();
+        if (sel.Id.StartsWith("desecrated", StringComparison.Ordinal))
+        {
+            string boneIcon = sel.IconIds.FirstOrDefault() ?? "bone-rib";
+            list.Add(new(FailKind.Rescue, "光明之兆＋無效石移除重試",
+                "只移除褻瀆詞再入 Well of Souls 三揀一。",
+                new[] { "omen-light", "annulment" },
+                CostChaos: p.OmenLight > 0 && p.Annulment > 0 ? p.OmenLight + p.Annulment : null));
+            list.Add(new(FailKind.Accept, "三個都唔啱：揀最唔差嗰個",
+                "唔想再花錢就留低。", new[] { boneIcon }));
+            list.Add(new(FailKind.StopLoss, "賣走止蝕買成品", "重試成本貴過成品就停。",
+                Array.Empty<string>(), Glyph: "賣"));
+        }
+        else if (sel.Id.StartsWith("forgemark", StringComparison.Ordinal))
+        {
+            list.Add(new(FailKind.Danger, "一次性鎖死：唔啱詞冇得再 Forgemark",
+                "重鑄結果變 Fractured，鎖錯唔可以再重鑄或無效石移除。",
+                sel.IconIds.Length > 0 ? sel.IconIds : new[] { "fracturing" }));
+            list.Add(new(FailKind.StopLoss, "賣走止蝕買成品", "鎖唔中目標就停手對比成品價。",
+                Array.Empty<string>(), Glyph: "賣"));
+        }
+        else if (sel.Id == "chaos-erasure")
+        {
+            list.Add(new(FailKind.Retry, $"繼續混沌 + {(isPrefix ? "Sinistral" : "Dextral")} Erasure",
+                $"單次成功率 {(prob is { } pp ? FormatPct(pp) : "未知")}，每次都可能移除好詞。",
+                sel.IconIds, CostChaos: sel.AttemptCostChaos));
+            list.Add(new(FailKind.StopLoss, "賣走止蝕買成品", "救援疊加貴過成品就停。",
+                Array.Empty<string>(), Glyph: "賣"));
+        }
+        else if (sel.Id == "reforge-bench")
+        {
+            list.Add(new(FailKind.Danger, "三件全毀重做", "原有好詞唔保留，ilvl 取三件最低。",
+                new[] { "regal" }));
+            list.Add(new(FailKind.StopLoss, "改買成品", "直接買 instant buyout 更穩。",
+                Array.Empty<string>(), Glyph: "賣"));
+        }
+        else if (sel.Id.StartsWith("essence", StringComparison.Ordinal))
+        {
+            list.Add(new(FailKind.Accept, "已佔用唯一 Essence 位",
+                "一件裝限一條 Essence 詞；若係固定階唔達目標 Tier 需另諗辦法。",
+                sel.IconIds));
+            list.Add(new(FailKind.StopLoss, "貴過成品直接買", "落手前先比較成品價。",
+                Array.Empty<string>(), Glyph: "賣"));
+        }
+        else
+        {
+            list.Add(new(FailKind.Retry, "仲有空位：繼續按路線試",
+                prob is { } pp ? $"單次成功率 {FormatPct(pp)}；出垃圾詞會佔位但縮小之後嘅池。" : "出垃圾詞會佔位。",
+                sel.IconIds, CostChaos: sel.AttemptCostChaos));
+            list.Add(new(FailKind.Rescue, $"滿位出垃圾：無效石指定{sideTw}救援",
+                $"配{(isPrefix ? "左旋" : "右旋")}廢止之兆只移除{sideTw}（同邊內隨機）。",
+                new[] { "annulment", isPrefix ? "omen-sinistral-annulment" : "omen-dextral-annulment" },
+                CostChaos: p.Annulment > 0 ? p.Annulment : null));
+            list.Add(new(FailKind.Danger, "唔好亂用混沌石＋削切之兆",
+                "削切移最低等級詞，好多核心詞容易誤傷。",
+                new[] { "chaos", "omen-whittling" },
+                CostChaos: p.Chaos + p.OmenWhittling > 0 ? p.Chaos + p.OmenWhittling : null));
+            list.Add(new(FailKind.StopLoss, "賣走止蝕買成品", "預期救成本貴過成品就停。",
+                Array.Empty<string>(), Glyph: "賣"));
+        }
+        return list;
+    }
+
+    /// <summary>v2.0 動態蒙地卡羅模擬：直接按 BuildDynamic（含路線覆寫與 Tier 條件機率）重算成本分佈。</summary>
+    public static (double median, double p90, double mean) SimulateDynamicCost(
+        CraftState s, List<(CraftTarget mod, double probPct)> targets, CurrencyPrices p,
+        RouteMode mode, double? cheapestFinishedChaos = null,
+        IReadOnlyDictionary<int, string>? routeOverrides = null,
+        int trials = 10000, int seed = 42)
+    {
+        var plan = BuildDynamic(s, targets, p, mode, cheapestFinishedChaos, routeOverrides);
+        if (trials <= 0) return (0, 0, 0);
+        double baseCost = plan.Steps
+            .Where(st => !st.Optional && st.TargetIndex is null && st.ExpectedCostChaos > 0)
+            .Sum(st => st.ExpectedCostChaos);
+        var active = plan.Steps
+            .Where(st => !st.Optional && st.TargetIndex is not null && st.ProbPct is > 0 && st.AttemptCostChaos is > 0)
+            .Select(st => (Ph: Math.Clamp(st.ProbPct!.Value, 0.01, 100) / 100.0, Cost: st.AttemptCostChaos!.Value))
+            .ToList();
+        if (active.Count == 0) return (baseCost, baseCost, baseCost);
+
+        var rng = new Random(seed);
+        var costs = new double[trials];
+        for (int t = 0; t < trials; t++)
+        {
+            double cost = baseCost;
+            foreach (var (ph, stepCost) in active)
+            {
+                int attempts = 1;
+                while (rng.NextDouble() > ph && attempts < 10000) attempts++;
+                cost += attempts * stepCost;
+            }
+            costs[t] = cost;
+        }
+        Array.Sort(costs);
+        return (costs[trials / 2], costs[(int)(trials * 0.9)], costs.Average());
     }
 }
 

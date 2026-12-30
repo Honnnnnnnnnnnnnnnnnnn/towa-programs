@@ -1,4 +1,141 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using PoE2CraftAdvisor;
+
+// Optional --serve-ui <port> mode for headless Playwright verification against real CraftAppBridge + src/ui/
+if (args.Length >= 1 && args[0] == "--serve-ui")
+{
+    int port = args.Length >= 2 && int.TryParse(args[1], out int parsedPort) && parsedPort > 0 ? parsedPort : 8765;
+    static string FindUiDir()
+    {
+        var starts = new[] { Environment.CurrentDirectory, AppContext.BaseDirectory };
+        foreach (var start in starts)
+        {
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                var c1 = Path.Combine(dir.FullName, "poe2-craft-advisor", "src", "ui");
+                if (Directory.Exists(c1)) return Path.GetFullPath(c1);
+                var c2 = Path.Combine(dir.FullName, "src", "ui");
+                if (Directory.Exists(c2)) return Path.GetFullPath(c2);
+                dir = dir.Parent;
+            }
+        }
+        return Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "poe2-craft-advisor", "src", "ui"));
+    }
+
+    string uiDir = FindUiDir();
+    var iconIdRe = new Regex(@"^[a-z0-9-]+$", RegexOptions.Compiled);
+    var bridge = new CraftAppBridge();
+    using var listener = new HttpListener();
+    listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+    listener.Start();
+    Console.WriteLine($"SERVING http://127.0.0.1:{port}/ (uiDir={uiDir})");
+    Console.Out.Flush();
+
+    static async Task SendBytesAsync(HttpListenerResponse resp, int status, string contentType, byte[] data, string cacheControl = "no-store")
+    {
+        resp.StatusCode = status;
+        resp.ContentType = contentType;
+        resp.Headers["X-Content-Type-Options"] = "nosniff";
+        resp.Headers["Cache-Control"] = cacheControl;
+        resp.ContentLength64 = data.Length;
+        await resp.OutputStream.WriteAsync(data);
+        resp.Close();
+    }
+
+    while (listener.IsListening)
+    {
+        HttpListenerContext ctx;
+        try { ctx = await listener.GetContextAsync(); }
+        catch { break; }
+
+        try
+        {
+            string rawPath = ctx.Request.Url?.AbsolutePath ?? "/";
+            string method = ctx.Request.HttpMethod.ToUpperInvariant();
+
+            if (rawPath == "/api/bridge")
+            {
+                if (method != "POST")
+                {
+                    await SendBytesAsync(ctx.Response, 405, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Method Not Allowed"));
+                    continue;
+                }
+                using var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                string body = await sr.ReadToEndAsync();
+                try
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        await SendBytesAsync(ctx.Response, 400, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"error\":\"Expected JSON object\"}"));
+                        continue;
+                    }
+                }
+                catch
+                {
+                    await SendBytesAsync(ctx.Response, 400, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"error\":\"Invalid JSON\"}"));
+                    continue;
+                }
+                var replies = await bridge.ProcessMessageAsync(body);
+                string payload = "{\"messages\":[" + string.Join(",", replies) + "]}";
+                await SendBytesAsync(ctx.Response, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(payload));
+                continue;
+            }
+
+            if (method != "GET")
+            {
+                await SendBytesAsync(ctx.Response, 405, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Method Not Allowed"));
+                continue;
+            }
+
+            if (rawPath is "/" or "/index.html" or "/app.css" or "/app.js")
+            {
+                string fileName = rawPath == "/" ? "index.html" : rawPath.TrimStart('/');
+                string fullPath = Path.GetFullPath(Path.Combine(uiDir, fileName));
+                if (!fullPath.StartsWith(uiDir, StringComparison.Ordinal) || !File.Exists(fullPath))
+                {
+                    await SendBytesAsync(ctx.Response, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"));
+                    continue;
+                }
+                string ct = fileName.EndsWith(".html") ? "text/html; charset=utf-8"
+                    : fileName.EndsWith(".css") ? "text/css; charset=utf-8"
+                    : "application/javascript; charset=utf-8";
+                await SendBytesAsync(ctx.Response, 200, ct, await File.ReadAllBytesAsync(fullPath));
+                continue;
+            }
+
+            if (rawPath.StartsWith("/icons/", StringComparison.Ordinal) && rawPath.EndsWith(".png", StringComparison.Ordinal))
+            {
+                string id = rawPath["/icons/".Length..^".png".Length];
+                if (!iconIdRe.IsMatch(id))
+                {
+                    await SendBytesAsync(ctx.Response, 400, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Bad Request"));
+                    continue;
+                }
+                var iconBytes = MaterialCatalog.IconBytes(id);
+                if (iconBytes is null || iconBytes.Length == 0)
+                {
+                    await SendBytesAsync(ctx.Response, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"));
+                    continue;
+                }
+                await SendBytesAsync(ctx.Response, 200, "image/png", iconBytes, "public, max-age=86400");
+                continue;
+            }
+
+            await SendBytesAsync(ctx.Response, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"));
+        }
+        catch (Exception ex)
+        {
+            try { await SendBytesAsync(ctx.Response, 500, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(ex.Message)); }
+            catch { }
+        }
+    }
+    return 0;
+}
 
 int pass = 0, fail = 0;
 void Check(string name, bool cond)
@@ -208,9 +345,10 @@ Check("material exalted chaos", Math.Abs(chaosMap["exalted"] - 0.002714 * 19.43)
 Check("material omen chaos", Math.Abs(chaosMap["omen-sinistral"] - 0.06722 * 19.43) < 0.001);
 Check("material bad rate empty", MaterialPrices.ToChaosMap(new[] { ("exalted", 1.0) }, 0).Count == 0);
 
-// --- v1.4: game icons embedded + catalog ---
-Check("icon catalog 34 materials", MaterialCatalog.All.Length == 34);
+// --- v2.0: game icons embedded + catalog (34 -> 56 real PNGs) ---
+Check("icon catalog 56 materials", MaterialCatalog.All.Length == 56);
 Check("all icons embedded", MaterialCatalog.All.All(m => MaterialCatalog.HasIcon(m.Id)));
+Check("all catalog items have metadata", MaterialCatalog.All.All(m => m.NameEn.Length > 0 && m.Category.Length > 0 && m.Mechanics.Length > 0));
 Check("icon png signature", MaterialCatalog.IconBytes("exalted") is { Length: > 100 } b && b[0] == 0x89 && b[1] == (byte)'P');
 Check("related ids exist", MaterialCatalog.All.All(m => m.Related.All(r => MaterialCatalog.Find(r) != null)));
 Check("plan step materials have icons", gPlan.Steps.All(st => MaterialCatalog.HasIcon(st.MaterialId)));
@@ -637,25 +775,41 @@ Check("v111 reforge bench restart not recommended", R(cmpMax, "reforge-bench").I
 // 成本守則：Homogenising 示範價20 -> 每1%成本遠超最抵5倍 -> 太貴唔推薦
 Check("v111 homogenising too expensive", R(cmpMax, "exalt-homogenising").TooExpensive
     && R(cmpMax, "exalt-homogenising").CostNote.Contains("太貴，唔建議用"));
-// Echoes 預期成本 (0.1+1+5)/33.98% = 17.9c > 成品9c -> 太貴，最大機率模式都唔推
+// Echoes 預期成本 (0.1+1+5)/33.98% = 17.9c > 成品9c -> 標記太貴；
+// v2.0 Round 2 A1 拍板：MaxChance 仍推真正最高成功率（desecrated-echoes），同時警告超標並提供 BestValueAlternative（唔超標最抵路線，如 exalt-plain）！
 Check("v111 echoes too expensive vs finished", R(cmpMax, "desecrated-echoes").TooExpensive
     && R(cmpMax, "desecrated-echoes").CostNote.Contains("貴過成品價"));
-Check("v111 max mode skips expensive", cmpMax.Recommended is not null
-    && !cmpMax.Recommended.TooExpensive && cmpMax.Recommended.Id == "desecrated");
-// 成本優先：最抵係唔用 Omen 崇高（0.05c/4%）或褻瀆，唔同最大機率首選
+Check("v20 max mode picks true max with warning and alt", cmpMax.Recommended is not null
+    && cmpMax.Recommended.Id == "desecrated-echoes"
+    && cmpMax.Recommended.TooExpensive
+    && cmpMax.Summary.Contains("警告")
+    && cmpMax.BestValueAlternative is not null
+    && !cmpMax.BestValueAlternative.TooExpensive
+    && cmpMax.BestValueAlternative.IsBestValue);
+// 成本優先：排除太貴路線，揀最抵（唔超標）
 var cmpCost = RoutePlanner.Compare(gsRouteState, pfx, 6, routePrices, RouteMode.CostFirst, cheapestFinishedChaos: 9);
 Check("v111 cost mode different pick", cmpCost.Recommended is not null
+    && !cmpCost.Recommended.TooExpensive
     && cmpCost.Recommended.Id != cmpMax.Recommended!.Id
     && cmpCost.Recommended.IsBestValue);
 Check("v111 every route has cost note", cmpMax.Routes.All(r => r.CostNote.Contains("備注")));
-// 冇成品價時只用倍數閾值；全部太貴 -> 冇推薦
-var allExp = RoutePlanner.Rank(new List<RouteOption>
+// 全部太貴：MaxChance 仍回最高機率並警告買成品；CostFirst 回 null 建議買成品
+var allExpMax = RoutePlanner.Rank(new List<RouteOption>
 {
     new("a", "A", Array.Empty<string>(), 10, 100, "", ""),
     new("b", "B", Array.Empty<string>(), 20, 1000, "", ""),
 }, RouteMode.MaxChance, cheapestFinishedChaos: 50);
-Check("v111 all too expensive no pick", allExp.Recommended is null
-    && allExp.Summary.Contains("買成品"));
+Check("v20 all too expensive max mode warns buy finished", allExpMax.Recommended?.Id == "b"
+    && allExpMax.Recommended.TooExpensive
+    && allExpMax.BestValueAlternative is null
+    && allExpMax.Summary.Contains("買成品"));
+var allExpCost = RoutePlanner.Rank(new List<RouteOption>
+{
+    new("a", "A", Array.Empty<string>(), 10, 100, "", ""),
+    new("b", "B", Array.Empty<string>(), 20, 1000, "", ""),
+}, RouteMode.CostFirst, cheapestFinishedChaos: 50);
+Check("v20 all too expensive cost mode no pick", allExpCost.Recommended is null
+    && allExpCost.Summary.Contains("買成品"));
 // Essence 保底100%：魔法裝 flat 物理 Greater Abrasion
 var magicState = new CraftState
 {
@@ -775,7 +929,8 @@ Check("v112 map preserved-cranium", v112Ninja.ContainsKey("bone-cranium") && v11
 Check("v112 map gnawed-jawbone", v112Ninja.ContainsKey("bone-gnawed-jawbone"));
 Check("v112 map ancient-rib", v112Ninja.ContainsKey("bone-ancient-rib") && v112Ninja["bone-ancient-rib"] > 40);
 Check("v112 map dextral necromancy", v112Ninja.ContainsKey("omen-necromancy-dextral"));
-Check("v112 map dextral erasure", v112Ninja.ContainsKey("omen-erasure-dextral"));
+// v2.0.0 key alignment (bridge_contract §4 #4): omen-erasure-dextral -> omen-dextral-erasure
+Check("v20 map dextral erasure aligned", v112Ninja.ContainsKey("omen-dextral-erasure"));
 
 // F1: 部位對應（珠寶用 Cranium 唔跌 Rib；腰帶 Bone=Collarbone、Forgemark=Hide 分開對應）
 var slotPrices = new CurrencyPrices
@@ -1096,6 +1251,562 @@ Adds 10 to 20 Fire Damage to Attacks
     // L14: MaterialPrices.ToChaosMap 重覆 ninjaId 唔拋 ArgumentException
     var dupMap = MaterialPrices.ToChaosMap(new[] { ("exalted", 0.01), ("exalted", 0.02), ("chaos", 0.05) }, 20);
     Check("v113 L14 duplicate ninjaId does not throw", dupMap.TryGetValue("exalted", out var exC) && Math.Abs(exC - 0.4) < 0.001);
+}
+
+// ---------- v2.0.0: Tier-aware engine + Dynamic Planner + Interactive Session + Bridge ----------
+{
+    // 1. Trade.cs 5 aligned canonical keys + 2 crystallisation omens
+    var v20Map = MaterialPrices.ToChaosMap(new[]
+    {
+        ("greater-exalted-orb", 0.1),
+        ("perfect-exalted-orb", 0.5),
+        ("perfect-essence-of-the-body", 1.2),
+        ("omen-of-sinistral-erasure", 2.0),
+        ("omen-of-dextral-erasure", 1.8),
+        ("omen-of-sinistral-crystallisation", 0.4),
+        ("omen-of-dextral-crystallisation", 0.3),
+    }, 20);
+    Check("v20 aligned key exalted-greater", v20Map.ContainsKey("exalted-greater") && Math.Abs(v20Map["exalted-greater"] - 2.0) < 1e-6);
+    Check("v20 aligned key exalted-perfect", v20Map.ContainsKey("exalted-perfect") && Math.Abs(v20Map["exalted-perfect"] - 10.0) < 1e-6);
+    Check("v20 aligned key essence-perfect", v20Map.ContainsKey("essence-perfect") && Math.Abs(v20Map["essence-perfect"] - 24.0) < 1e-6);
+    Check("v20 aligned key omen-sinistral-erasure", v20Map.ContainsKey("omen-sinistral-erasure") && Math.Abs(v20Map["omen-sinistral-erasure"] - 40.0) < 1e-6);
+    Check("v20 aligned key omen-dextral-erasure", v20Map.ContainsKey("omen-dextral-erasure") && Math.Abs(v20Map["omen-dextral-erasure"] - 36.0) < 1e-6);
+    Check("v20 crystallisation omens mapped", v20Map.ContainsKey("omen-sinistral-crystallisation") && v20Map.ContainsKey("omen-dextral-crystallisation"));
+
+    // 2. Affixes.cs tier helpers & Tier-aware PoolProbability
+    Check("v20 TiersFor ordered ascending", AffixDb.TiersFor("gloves_str", "FireResistance").First().Tier == 1);
+    Check("v20 BestReachableTier ilvl 75 FireRes = T2", AffixDb.BestReachableTier("gloves_str", 75, "FireResistance")?.Tier == 2);
+    Check("v20 IsTierReachable T1 false at ilvl 75", !AffixDb.IsTierReachable("gloves_str", 75, "FireResistance", 1));
+    Check("v20 IsTierReachable T2 true at ilvl 75", AffixDb.IsTierReachable("gloves_str", 75, "FireResistance", 2));
+    Check("v20 IsTierReachable T1 true at ilvl 82", AffixDb.IsTierReachable("gloves_str", 82, "FireResistance", 1));
+
+    var frAny = AffixDb.PoolProbability("gloves_str", 82, "FireResistance", Array.Empty<string>(), 1, 1, true, maxTier: null);
+    var frT2 = AffixDb.PoolProbability("gloves_str", 82, "FireResistance", Array.Empty<string>(), 1, 1, true, maxTier: 2);
+    var frT1 = AffixDb.PoolProbability("gloves_str", 82, "FireResistance", Array.Empty<string>(), 1, 1, true, maxTier: 1);
+    Check("v20 weighted FireRes Any > T2+ > T1", frAny is not null && frT2 is not null && frT1 is not null
+        && frAny.ProbPct > frT2.ProbPct && frT2.ProbPct > frT1.ProbPct && frT1.IsTierFiltered && frT1.MaxTier == 1);
+    var frT1Low = AffixDb.PoolProbability("gloves_str", 75, "FireResistance", Array.Empty<string>(), 1, 1, true, maxTier: 1);
+    Check("v20 unreachable tier returns 0% PoolCalc (not null)", frT1Low is not null && frT1Low.ProbPct == 0 && frT1Low.Numerator == 0 && frT1Low.Detail.Contains("82"));
+
+    // Unweighted class (two_hand_swords): Perfect > Greater > Plain when maxTier set
+    var ipdPlain = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent", Array.Empty<string>(), 1, 1, true, minModLevel: 0, maxTier: 2);
+    var ipdGreater = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent", Array.Empty<string>(), 1, 1, true, minModLevel: 35, maxTier: 2);
+    var ipdPerfect = AffixDb.PoolProbability("two_hand_swords", 80, "LocalPhysicalDamagePercent", Array.Empty<string>(), 1, 1, true, minModLevel: 50, maxTier: 2);
+    Check("v20 unweighted 2H IPD T2+ Perfect > Greater > Plain",
+        ipdPlain is not null && ipdGreater is not null && ipdPerfect is not null
+        && ipdPerfect.ProbPct > ipdGreater.ProbPct && ipdGreater.ProbPct > ipdPlain.ProbPct
+        && !ipdPlain.WeightsAvailable && ipdPlain.Detail.Contains("等階估計"));
+
+    // Missing-weight family inside weighted class (rings IncreasedCastSpeed)
+    var csT2 = AffixDb.PoolProbability("rings", 80, "IncreasedCastSpeed", Array.Empty<string>(), 1, 1, true, maxTier: 2);
+    var csAny = AffixDb.PoolProbability("rings", 80, "IncreasedCastSpeed", Array.Empty<string>(), 1, 1, true, maxTier: null);
+    Check("v20 missing-weight family tier ratio estimate", csT2 is not null && csAny is not null
+        && !csT2.WeightsAvailable && csT2.ProbPct > 0 && csT2.ProbPct < csAny.ProbPct);
+
+    // Unreachable T1 route does NOT fall back to fallbackProbPct
+    var lowGloveState = new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "gloves_str", ItemLevel = 75 };
+    var frT1Target = new CraftTarget("火焰抗性", "Suffix", "", "", "FireResistance", MinTier: 1);
+    var cmpUnreach = RoutePlanner.Compare(lowGloveState, frT1Target, 15.0, routePrices, RouteMode.MaxChance);
+    Check("v20 unreachable T1 routes are 0% not fallback",
+        cmpUnreach.Routes.Where(r => r.Id.StartsWith("exalt") || r.Id.StartsWith("desecrated")).All(r => r.SuccessPct == 0)
+        && cmpUnreach.Recommended is null);
+
+    // 3. Desecrated tier conditional probability (Ancient 40+ vs Preserved 0+)
+    var (condPres, _, _) = RoutePlanner.TierConditionalProb("gloves_str", 82, "FireResistance", 0, 2);
+    var (condAnc, _, _) = RoutePlanner.TierConditionalProb("gloves_str", 82, "FireResistance", 40, 2);
+    Check("v20 desecrated Ancient tier conditional > Preserved", condAnc > condPres && condPres > 0 && condAnc <= 1);
+    var (condUnreach, _, _) = RoutePlanner.TierConditionalProb("gloves_str", 75, "FireResistance", 0, 1);
+    Check("v20 desecrated unreachable tier conditional = 0", condUnreach == 0);
+    var gloveState82 = new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "gloves_str", ItemLevel = 82 };
+    var frT2Target = new CraftTarget("火焰抗性", "Suffix", "", "", "FireResistance", MinTier: 2);
+    var cmpFrT2 = RoutePlanner.Compare(gloveState82, frT2Target, 8, new CurrencyPrices { Exalted = 1, OmenDextral = 2, BoneRib = 1, BoneAncientRib = 10, OmenNecromancyDextral = 2 }, RouteMode.MaxChance);
+    Check("v20 desecrated ancient > preserved with tier req",
+        cmpFrT2.Routes.First(r => r.Id == "desecrated-ancient").SuccessPct > cmpFrT2.Routes.First(r => r.Id == "desecrated").SuccessPct);
+
+    // 4. Essence honest handling with MinTier
+    var magicLifeState = new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 2, ClassKey = "gloves_str", ItemLevel = 82 };
+    var lifeAny = new CraftTarget("最大生命", "Prefix", "", "", "IncreasedLife", MinTier: null);
+    var lifeT1 = new CraftTarget("最大生命", "Prefix", "", "", "IncreasedLife", MinTier: 1);
+    var cmpEssAny = RoutePlanner.Compare(magicLifeState, lifeAny, 10, routePrices, RouteMode.MaxChance);
+    var cmpEssT1 = RoutePlanner.Compare(magicLifeState, lifeT1, 10, routePrices, RouteMode.MaxChance);
+    var essAnyOpt = cmpEssAny.Routes.First(r => r.Id == "essence-greater");
+    var essT1Opt = cmpEssT1.Routes.First(r => r.Id == "essence-greater");
+    Check("v20 essence any tier is 100% ranked", essAnyOpt.SuccessPct == 100 && !essAnyOpt.IsReferenceOnly);
+    Check("v20 essence specific tier is reference-only null%", essT1Opt.IsReferenceOnly && essT1Opt.SuccessPct is null && !essT1Opt.IsMaxChance && !essT1Opt.IsBestValue);
+    Check("v20 fracturing & vaal are reference-only", cmpMax.Routes.First(r => r.Id == "vaal").IsReferenceOnly);
+
+    // 5. Strict tier matching + partial match + dynamic threshold + weak-tier replacement
+    var tierSess = new CraftSession("Rare", 1, 1,
+        new[] { new SessionMod("Suffix", "+18% to Fire Resistance", 5, "FireResistance"), new SessionMod("Prefix", "+50 to maximum Life", 4, "IncreasedLife") },
+        new[] { (frT2Target, 5.0) }, classKey: "gloves_str", itemLevel: 82);
+    Check("v20 T5 < T2+ is partial not done", !tierSess.Targets[0].Done && tierSess.Targets[0].PartialMatchTier == 5 && tierSess.Targets[0].PartialMatchText.Contains("Fire"));
+    Check("v20 lower MinTier to T5+ marks done", tierSess.SetTargetTier(frT2Target, 5) && tierSess.Targets[0].Done && tierSess.Targets[0].PartialMatchTier is null);
+    Check("v20 raise MinTier back to T2+ marks partial again", tierSess.SetTargetTier(frT2Target, 2) && !tierSess.Targets[0].Done && tierSess.Targets[0].PartialMatchTier == 5);
+    Check("v20 null-tier mod against T2+ is partial", !CraftSession.MatchesTarget(new SessionMod("Suffix", "+30% to Fire Resistance", null, "FireResistance"), frT2Target));
+
+    var weakRoutes = RoutePlanner.Compare(tierSess.ToCraftState(), frT2Target, 5, slotPrices, RouteMode.MaxChance);
+    var weakFm = weakRoutes.Routes.FirstOrDefault(r => r.Id == "forgemark-35");
+    Check("v20 weak-tier allows Forgemark replacement", weakFm is not null && weakFm.SuccessPct is > 0 && weakFm.Detail.Contains("弱階目標詞"));
+    var weakChaos = weakRoutes.Routes.FirstOrDefault(r => r.Id == "chaos-erasure");
+    Check("v20 weak-tier allows Chaos+Erasure even with open slots", weakChaos is not null && weakChaos.SuccessPct is > 0);
+    // Fractured weak-tier blocks Forgemark and gives Chaos+Erasure 0%
+    Check("v20 toggle fractured weak target", tierSess.ToggleFractured(0) is null && tierSess.HasFractured);
+    var fracWeakRoutes = RoutePlanner.Compare(tierSess.ToCraftState(), frT2Target, 5, slotPrices, RouteMode.MaxChance);
+    Check("v20 fractured weak target blocks Forgemark", fracWeakRoutes.Routes.All(r => !r.Id.StartsWith("forgemark")));
+    Check("v20 fractured weak target chaos 0%", fracWeakRoutes.Routes.First(r => r.Id == "chaos-erasure").SuccessPct == 0);
+    Check("v20 fractured mod cannot be removed", tierSess.RemoveMod(0) is not null);
+    Check("v20 fractured mod cannot be replaced", tierSess.ReplaceMod(0, "+40% to Fire Resistance", 1) is not null);
+    Check("v20 cannot fracture second mod", tierSess.ToggleFractured(1) is not null);
+    Check("v20 undo toggle fractured", tierSess.Undo() && !tierSess.HasFractured);
+
+    // 6. Interactive editing + Undo/Reset preserving all flags and item metadata
+    string fullMetaItemText = """
+Item Class: Gloves
+Rarity: Rare
+Iron Grip
+Titan Gauntlets
+--------
+Requirements:
+Str: 67
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
++12% to Lightning Resistance
+--------
+{ Rune Modifier }
++10% to Cold Resistance
+--------
+{ Prefix Modifier "Stalwart" (Tier: 3) }
++70 to maximum Life
+{ Prefix Modifier "Essence" (Tier: 2) }
++100 to Armour (essence)
+{ Suffix Modifier "of the Kiln" (Tier: 5) }
++18% to Fire Resistance
+{ Desecrated Suffix Modifier (Tier: 3) }
++25 to Strength
+""";
+    var metaItem = ItemParser.Parse(fullMetaItemText);
+    var metaSess = CraftSession.FromItem(metaItem, new[] { (frT2Target, 5.0) });
+    Check("v20 FromItem preserves meta/implicit/rune/essence",
+        metaSess.ItemName == "Iron Grip" && metaSess.ImplicitMods.Count == 1 && metaSess.RuneMods.Count == 1
+        && metaSess.HasEssenceMod && metaSess.DesecratedCount == 1);
+    Check("v20 desecrated mod cannot be fractured", metaSess.ToggleFractured(3) is not null);
+    Check("v20 UpdateMod upgrades T5->T1 marks done", metaSess.UpdateMod(2, "+46% to Fire Resistance", 1, "FireResistance") is null && metaSess.Targets[0].Done);
+    Check("v20 Undo UpdateMod restores partial", metaSess.Undo() && !metaSess.Targets[0].Done && metaSess.Targets[0].PartialMatchTier == 5);
+    Check("v20 ReplaceMod marks fractured & hits target", metaSess.ReplaceMod(2, "+44% to Fire Resistance", 1, "FireResistance", markFractured: true) is null && metaSess.HasFractured && metaSess.Targets[0].Done);
+    Check("v20 RemoveMod essence clears HasEssenceMod", metaSess.RemoveMod(1) is null && !metaSess.HasEssenceMod && metaSess.OpenPrefix == 2);
+    Check("v20 Reset restores full initial metadata and flags",
+        TestResetHelper(metaSess) && metaSess.ItemName == "Iron Grip" && metaSess.ImplicitMods.Count == 1
+        && metaSess.HasEssenceMod && !metaSess.HasFractured && metaSess.DesecratedCount == 1 && metaSess.OpenPrefix == 1);
+    Check("v20 ApplyResult supports isDesecrated & isEssence",
+        TestApplyFlags());
+
+    // 7. Dynamic Planner + routeOverrides + SimulateDynamicCost + single-use advancement
+    var dynPrices = new CurrencyPrices
+    {
+        Exalted = 1, GreaterExalted = 3, PerfectExalted = 12, OmenSinistral = 2, OmenDextral = 2,
+        BoneJawbone = 2, BoneAncientJawbone = 15, OmenNecromancy = 3, OmenNecromancyDextral = 3, OmenEchoes = 8,
+        ForgemarkSanguineIron = 20, ForgemarkSovereignIron = 80, Divine = 50,
+    };
+    var dynState = new CraftState
+    {
+        Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 1, TotalMods = 3,
+        ClassKey = "two_hand_swords", ItemLevel = 80,
+        PresentFamilies = new() { "IncreasedAccuracy", "Strength" },
+        PrefixMods = 1, SuffixMods = 2,
+    };
+    var dynTargets = new List<(CraftTarget, double)> { (pfx, 10), (flatPfx, 10) };
+    var dynPlan = Planner.BuildDynamic(dynState, dynTargets, dynPrices, RouteMode.MaxChance);
+    Check("v20 BuildDynamic step0 picks desecrated-echoes with real icons",
+        dynPlan.Steps[0].SelectedRouteId == "desecrated-echoes"
+        && dynPlan.Steps[0].MaterialIds.Contains("bone-jawbone")
+        && dynPlan.Steps[0].MaterialIds.Contains("omen-necromancy")
+        && dynPlan.Steps[0].MaterialIds.Contains("omen-echoes"));
+    Check("v20 BuildDynamic advances DesecratedCount so step1 has no desecrated",
+        dynPlan.Steps[1].RouteOptions.All(r => !r.Id.StartsWith("desecrated")));
+    Check("v20 BuildDynamic step0 Forgemark uses Sanguine Iron icon",
+        dynPlan.Steps[0].RouteOptions.First(r => r.Id == "forgemark-35").IconIds.Contains("forgemark-sanguine-iron"));
+    var dynPlanOv = Planner.BuildDynamic(dynState, dynTargets, dynPrices, RouteMode.MaxChance,
+        routeOverrides: new Dictionary<int, string> { [0] = "exalt-plain" });
+    Check("v20 routeOverrides changes step0 route and expected cost",
+        dynPlanOv.Steps[0].SelectedRouteId == "exalt-plain"
+        && Math.Abs(dynPlanOv.Steps[0].AttemptCostChaos!.Value - 1.0) < 1e-9
+        && dynPlanOv.TotalExpectedChaos != dynPlan.TotalExpectedChaos);
+    var (_, _, simDynDefault) = Planner.SimulateDynamicCost(dynState, dynTargets, dynPrices, RouteMode.MaxChance, trials: 4000, seed: 7);
+    var (_, _, simDynPlain) = Planner.SimulateDynamicCost(dynState, dynTargets, dynPrices, RouteMode.MaxChance,
+        routeOverrides: new Dictionary<int, string> { [0] = "exalt-plain" }, trials: 4000, seed: 7);
+    Check("v20 SimulateDynamicCost responds to routeOverrides", Math.Abs(simDynDefault - simDynPlain) > 1.0);
+    // Forgemark override advances HasFractured so step1 has no Forgemark
+    var dynFmOv = Planner.BuildDynamic(dynState, dynTargets, dynPrices, RouteMode.MaxChance,
+        routeOverrides: new Dictionary<int, string> { [0] = "forgemark-35" });
+    Check("v20 Forgemark override advances HasFractured for step1",
+        dynFmOv.Steps[1].RouteOptions.All(r => !r.Id.StartsWith("forgemark")));
+
+    // 8. CraftAppBridge JSON contract & security tests
+    string? clipStore = null;
+    string? openedUrl = null;
+    string? copiedText = null;
+    var bridge = new CraftAppBridge(new BridgeServices
+    {
+        ReadClipboard = () => clipStore,
+        WriteClipboard = t => copiedText = t,
+        OpenExternalUrl = u => openedUrl = u,
+        SearchFinishedAsync = (_, _, _) => Task.FromResult(new TradeResult
+        {
+            Total = 2, SearchUrl = "https://www.pathofexile.com/trade2/search/poe2/Test/abc",
+            Listings = new() { new Listing("Test Sword", 10, "chaos", "acc", "ch", "hi") }
+        }),
+    });
+
+    static JsonElement FirstState(List<string> msgs)
+    {
+        foreach (var m in msgs)
+        {
+            using var d = JsonDocument.Parse(m);
+            if (d.RootElement.GetProperty("type").GetString() == "state")
+                return d.RootElement.GetProperty("state").Clone();
+        }
+        throw new InvalidOperationException("No state message");
+    }
+    static bool HasToastWarn(List<string> msgs)
+    {
+        foreach (var m in msgs)
+        {
+            using var d = JsonDocument.Parse(m);
+            if (d.RootElement.GetProperty("type").GetString() == "toast" && d.RootElement.GetProperty("warn").GetBoolean())
+                return true;
+        }
+        return false;
+    }
+
+    var initSt = FirstState(bridge.ProcessMessageJson("{\"type\":\"init\",\"reqId\":\"r1\"}"));
+    Check("v20 bridge 47 unique canonical price keys",
+        CraftAppBridge.CanonicalPriceKeys.Count == 47 && CraftAppBridge.CanonicalPriceKeys.Distinct().Count() == 47
+        && initSt.GetProperty("prices").GetProperty("groups").EnumerateArray()
+            .SelectMany(g => g.GetProperty("items").EnumerateArray()).Count() == 47);
+    Check("v20 bridge materials has 56+1 (incl homogenising hasIcon=false)",
+        initSt.GetProperty("materials").EnumerateObject().Count() == 57
+        && initSt.GetProperty("materials").GetProperty("omen-homogenising").GetProperty("hasIcon").GetBoolean() == false
+        && initSt.GetProperty("materials").GetProperty("forgemark-raw-bloodstone").GetProperty("hasIcon").GetBoolean() == true);
+
+    // 0009 small item #2: jewel price slot independent from hide price
+    bridge.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"forgemark-scarlet-hide\",\"value\":5}");
+    var priceSt = FirstState(bridge.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"forgemark-raw-bloodstone\",\"value\":0}"));
+    var fmItems = priceSt.GetProperty("prices").GetProperty("groups").EnumerateArray()
+        .First(g => g.GetProperty("id").GetString() == "forgemark" || g.GetProperty("id").GetString() == "forgemarks")
+        .GetProperty("items").EnumerateArray().ToList();
+    Check("v20 jewel price slot not filled by Hide",
+        fmItems.First(x => x.GetProperty("key").GetString() == "forgemark-raw-bloodstone").GetProperty("value").ValueKind == JsonValueKind.Null);
+
+    // setPrice rejects negative / NaN / invalid key
+    Check("v20 bridge setPrice rejects negative", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"exalted\",\"value\":-5}")));
+    Check("v20 bridge setPrice rejects invalid key", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"bogus\",\"value\":5}")));
+
+    // openUrl strict whitelist
+    Check("v20 openUrl blocks javascript:", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"javascript:alert(1)\"}")) && openedUrl is null);
+    Check("v20 openUrl blocks file://", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"file:///etc/passwd\"}")) && openedUrl is null);
+    Check("v20 openUrl blocks evil subdomain spoof", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"https://www.pathofexile.com.evil.com/\"}")) && openedUrl is null);
+    Check("v20 openUrl blocks http github", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"http://github.com/a/b\"}")) && openedUrl is null);
+    Check("v20 openUrl allows official poe trade", !HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"https://www.pathofexile.com/trade2/search/poe2\"}")) && openedUrl == "https://www.pathofexile.com/trade2/search/poe2");
+
+    // parseItem + checkFinished + F5 clear cache on new parseItem
+    var parsePayload = JsonSerializer.Serialize(new { type = "parseItem", text = fullMetaItemText });
+    var parsedSt = FirstState(bridge.ProcessMessageJson(parsePayload));
+    Check("v20 bridge parseItem uses fam: targetId",
+        parsedSt.GetProperty("availableAffixes").EnumerateArray().All(a => a.GetProperty("id").GetString()!.StartsWith("fam:")));
+    Check("v20 bridge toggleTarget + setTargetTier",
+        FirstState(bridge.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:FireResistance\",\"checked\":true}"))
+            .GetProperty("targets").GetArrayLength() == 1
+        && FirstState(bridge.ProcessMessageJson("{\"type\":\"setTargetTier\",\"id\":\"fam:FireResistance\",\"minTier\":2}"))
+            .GetProperty("targets")[0].GetProperty("partialMatchTier").GetInt32() == 5);
+    var tradeSt = FirstState(bridge.ProcessMessageJson("{\"type\":\"checkFinished\"}"));
+    Check("v20 bridge checkFinished sets cheapestChaos", tradeSt.GetProperty("trade").GetProperty("cheapestChaos").GetDouble() == 10);
+    var reParsedSt = FirstState(bridge.ProcessMessageJson(JsonSerializer.Serialize(new { type = "parseItem", text = sample })));
+    Check("v20 bridge parseItem clears finished cache (F5)", reParsedSt.GetProperty("trade").GetProperty("cheapestChaos").ValueKind == JsonValueKind.Null);
+
+    // Bridge interactive mod edits, route override, undo, reset, clipboard prompt, copyText
+    bridge.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:ColdResistance\",\"checked\":true}");
+    bridge.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"exalted\",\"value\":2}");
+    bridge.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"omen-dextral\",\"value\":3}");
+    Check("v20 bridge addMod works", !HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"addMod\",\"side\":\"Prefix\",\"text\":\"+150% increased Physical Damage\"}")));
+    Check("v20 bridge updateMod works", FirstState(bridge.ProcessMessageJson("{\"type\":\"updateMod\",\"index\":0,\"text\":\"+85 to maximum Life\",\"tier\":2}"))
+        .GetProperty("item").GetProperty("mods")[0].GetProperty("tier").GetInt32() == 2);
+    Check("v20 bridge toggleFractured works", FirstState(bridge.ProcessMessageJson("{\"type\":\"toggleFractured\",\"index\":0}"))
+        .GetProperty("item").GetProperty("hasFractured").GetBoolean());
+    Check("v20 bridge removeMod rejects fractured", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"removeMod\",\"index\":0}")));
+    Check("v20 bridge replaceMod rejects fractured", HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"replaceMod\",\"index\":0,\"text\":\"+100 Life\"}")));
+    Check("v20 bridge undo works", !FirstState(bridge.ProcessMessageJson("{\"type\":\"undo\"}")).GetProperty("item").GetProperty("hasFractured").GetBoolean());
+    Check("v20 bridge reset works", FirstState(bridge.ProcessMessageJson("{\"type\":\"reset\"}")).GetProperty("log").GetArrayLength() == 0);
+    bridge.ProcessMessageJson("{\"type\":\"toggleClipboardWatch\",\"enabled\":true}");
+    clipStore = sample;
+    Check("v20 bridge dismissClipboardPrompt ok", !HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"dismissClipboardPrompt\"}")));
+    Check("v20 bridge copyText works", !HasToastWarn(bridge.ProcessMessageJson("{\"type\":\"copyText\",\"text\":\"hello\"}")) && copiedText == "hello");
+    var manualFallback = FirstState(bridge.ProcessMessageJson("{\"type\":\"setManualState\",\"rarity\":\"Rare\",\"openPrefix\":2,\"openSuffix\":1,\"totalMods\":3,\"itemLevel\":null,\"classKey\":\"\"}"));
+    Check("v20 bridge manual fallback uses cat: targetId",
+        manualFallback.GetProperty("availableAffixes").EnumerateArray().All(a => a.GetProperty("id").GetString()!.StartsWith("cat:")));
+
+    // Bridge selectRoute, runSimulation, fetchPrices failure preservation, syncItem, setManualState guard
+    var bridge2 = new CraftAppBridge(new BridgeServices
+    {
+        FetchPricesAsync = _ => Task.FromResult(new MaterialPriceResult { Error = "HTTP 429" }),
+        ReadClipboard = () => sample,
+    });
+    bridge2.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"exalted\",\"value\":7}");
+    var fetchFailMsgs = bridge2.ProcessMessageJson("{\"type\":\"fetchPrices\"}");
+    var afterFailSt = FirstState(fetchFailMsgs);
+    var exPriceVal = afterFailSt.GetProperty("prices").GetProperty("groups").EnumerateArray()
+        .First(g => g.GetProperty("id").GetString() == "currency")
+        .GetProperty("items").EnumerateArray()
+        .First(i => i.GetProperty("key").GetString() == "exalted")
+        .GetProperty("value").GetDouble();
+    Check("v20 bridge fetchPrices failure preserves manual price", HasToastWarn(fetchFailMsgs) && exPriceVal == 7);
+    Check("v20 bridge syncItem rejects text without side info",
+        HasToastWarn(bridge2.ProcessMessageJson("{\"type\":\"syncItem\",\"text\":\"Rarity: Rare\\nNo side info\"}")));
+    bridge2.ProcessMessageJson(JsonSerializer.Serialize(new { type = "parseItem", text = fullMetaItemText }));
+    bridge2.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:LightningResistance\",\"checked\":true}");
+    bridge2.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"exalted\",\"value\":2}");
+    bridge2.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"omen-dextral\",\"value\":3}");
+    bridge2.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"bone-rib\",\"value\":1}");
+    bridge2.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"omen-necromancy-dextral\",\"value\":2}");
+    var selSt = FirstState(bridge2.ProcessMessageJson("{\"type\":\"selectRoute\",\"stepIndex\":0,\"routeId\":\"exalt-plain\"}"));
+    Check("v20 bridge selectRoute overrides step0 and activeRoutes",
+        selSt.GetProperty("plan").GetProperty("steps")[0].GetProperty("selectedRouteId").GetString() == "exalt-plain"
+        && selSt.GetProperty("activeRoutes").GetProperty("recommendedId").GetString() == "exalt-plain");
+    Check("v20 bridge selectRoute rejects reference-only vaal",
+        HasToastWarn(bridge2.ProcessMessageJson("{\"type\":\"selectRoute\",\"stepIndex\":0,\"routeId\":\"vaal\"}")));
+    var simSt = FirstState(bridge2.ProcessMessageJson("{\"type\":\"runSimulation\"}"));
+    Check("v20 bridge runSimulation populates simulation",
+        simSt.GetProperty("simulation").ValueKind == JsonValueKind.Object
+        && simSt.GetProperty("simulation").GetProperty("p90").GetDouble() >= simSt.GetProperty("simulation").GetProperty("median").GetDouble());
+    bridge2.ProcessMessageJson("{\"type\":\"addMod\",\"side\":\"Prefix\",\"text\":\"+50 to maximum Mana\"}");
+    Check("v20 bridge setManualState blocked while log > 0",
+        HasToastWarn(bridge2.ProcessMessageJson("{\"type\":\"setManualState\",\"rarity\":\"Rare\",\"openPrefix\":2,\"openSuffix\":1,\"totalMods\":3}")));
+    Check("v20 bridge clipboardItemDetected helper works",
+        bridge2.ProcessMessageJson("{\"type\":\"toggleClipboardWatch\",\"enabled\":true}").Count > 0
+        && bridge2.TryDetectClipboardItem(sample)?.Contains("clipboardItemDetected") == true
+        && bridge2.TryDetectClipboardItem(sample) is null); // deduped
+
+    // 0009 small item #1: jewel ilvl warning returns cleanly with Raw Bloodstone
+    var jwlWarn = AffixDb.Ilvl64StrategyWarning("jewel_ruby", 40, slotPrices);
+    Check("v20 jewel ilvl warning mentions Raw Bloodstone & Cranium",
+        jwlWarn is not null && jwlWarn.Contains("Raw Bloodstone") && jwlWarn.Contains("Cranium"));
+
+    // All non-homogenising icon IDs used in RoutePlanner/Planner exist in MaterialCatalog
+    var jwlPfxs = AffixDb.Classes["jewel_ruby"].Families.Where(f => f.Side == "Prefix").Take(2).ToList();
+    var jwlCmpV20 = RoutePlanner.Compare(
+        new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "jewel_ruby", ItemLevel = 75, PresentFamilies = new() { jwlPfxs[0].Family } },
+        new CraftTarget(jwlPfxs[1].Tiers[0].TextEn, "Prefix", "", "", jwlPfxs[1].Family),
+        5, new CurrencyPrices { Exalted = 1, ForgemarkRawBloodstone = 6 }, RouteMode.MaxChance);
+    var allRouteIcons = cmpMax.Routes.Concat(cmpFrT2.Routes).Concat(jwlCmpV20.Routes)
+        .SelectMany(r => r.IconIds).Distinct().ToList();
+    Check("v20 all route icons exist in MaterialCatalog (except omen-homogenising badge)",
+        allRouteIcons.All(id => id == "omen-homogenising" || MaterialCatalog.HasIcon(id)));
+    var dynAllIcons = dynPlan.Steps.SelectMany(st => st.MaterialIds).Concat(dynPlan.Steps.SelectMany(st => st.FailOptions).SelectMany(fo => fo.MaterialIds)).Distinct().ToList();
+    Check("v20 all dynamic plan step/fail icons exist in MaterialCatalog (except omen-homogenising badge)",
+        dynAllIcons.All(id => id == "omen-homogenising" || MaterialCatalog.HasIcon(id)));
+    Check("v20 jewel Raw Bloodstone uses real forgemark-raw-bloodstone icon",
+        jwlCmpV20.Routes.First(r => r.Id == "forgemark-raw-bloodstone").IconIds.Contains("forgemark-raw-bloodstone"));
+
+    // ---------- O Independent Review + E2E Regression Tests ----------
+    // High #3: Reset & Undo restore real pool probPct (never stuck at 0%)
+    {
+        var b3 = new CraftAppBridge();
+        string swordItem = """
+Item Class: Two Hand Swords
+Rarity: Rare
+Test Blade
+Reaver Sword
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Heavy" (Tier: 3) }
++218 to Accuracy Rating
+{ Suffix Modifier "of the Brute" (Tier: 3) }
++25 to Strength
+""";
+        var s0 = FirstState(b3.ProcessMessageJson(JsonSerializer.Serialize(new { type = "parseItem", text = swordItem })));
+        var s1 = FirstState(b3.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:LocalPhysicalDamagePercent\",\"checked\":true}"));
+        double origProb = s1.GetProperty("targets")[0].GetProperty("probPct").GetDouble();
+        var sAdd = FirstState(b3.ProcessMessageJson("{\"type\":\"addMod\",\"side\":\"Prefix\",\"text\":\"+150% increased Physical Damage\",\"tier\":2,\"family\":\"LocalPhysicalDamagePercent\"}"));
+        double afterHitProb = sAdd.GetProperty("targets")[0].GetProperty("probPct").GetDouble();
+        var sUndo = FirstState(b3.ProcessMessageJson("{\"type\":\"undo\"}"));
+        double afterUndoProb = sUndo.GetProperty("targets")[0].GetProperty("probPct").GetDouble();
+        b3.ProcessMessageJson("{\"type\":\"addMod\",\"side\":\"Prefix\",\"text\":\"+150% increased Physical Damage\",\"tier\":2,\"family\":\"LocalPhysicalDamagePercent\"}");
+        var sReset = FirstState(b3.ProcessMessageJson("{\"type\":\"reset\"}"));
+        double afterResetProb = sReset.GetProperty("targets")[0].GetProperty("probPct").GetDouble();
+        Check("O#3 Undo & Reset restore original target probPct (not 0%)",
+            origProb > 10 && afterHitProb == 0
+            && Math.Abs(afterUndoProb - origProb) < 1e-6
+            && Math.Abs(afterResetProb - origProb) < 1e-6);
+
+        // Medium #8: meta.stateVersion strictly monotonic
+        long v0 = s0.GetProperty("meta").GetProperty("stateVersion").GetInt64();
+        long v1 = s1.GetProperty("meta").GetProperty("stateVersion").GetInt64();
+        long vAdd = sAdd.GetProperty("meta").GetProperty("stateVersion").GetInt64();
+        long vUndo = sUndo.GetProperty("meta").GetProperty("stateVersion").GetInt64();
+        long vReset = sReset.GetProperty("meta").GetProperty("stateVersion").GetInt64();
+        Check("O#8 meta.stateVersion strictly monotonic", v0 < v1 && v1 < vAdd && vAdd < vUndo && vUndo < vReset);
+    }
+
+    // Medium #4: Magic ilvl 82 two-hand sword PhysicalDamage T2+ -> consistent summary + essence-greater reference
+    {
+        var b4 = new CraftAppBridge();
+        string magicSword = """
+Item Class: Two Hand Swords
+Rarity: Magic
+Keen Reaver Sword
+--------
+Item Level: 82
+--------
+{ Suffix Modifier "of the Brute" (Tier: 3) }
++25 to Strength
+""";
+        b4.ProcessMessageJson(JsonSerializer.Serialize(new { type = "parseItem", text = magicSword }));
+        b4.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:PhysicalDamage\",\"checked\":true}");
+        b4.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"exalted\",\"value\":1}");
+        b4.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"omen-sinistral\",\"value\":2}");
+        b4.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"essence\",\"value\":5}");
+        var st4 = FirstState(b4.ProcessMessageJson("{\"type\":\"setTargetTier\",\"id\":\"fam:PhysicalDamage\",\"minTier\":2}"));
+        var ar = st4.GetProperty("activeRoutes");
+        string arSummary = ar.GetProperty("summary").GetString() ?? "";
+        string arRecId = ar.GetProperty("recommendedId").GetString() ?? "";
+        var arRoutes = ar.GetProperty("routes").EnumerateArray().ToList();
+        var recRoute = arRoutes.FirstOrDefault(r => r.GetProperty("id").GetString() == arRecId);
+        var essRoute = arRoutes.FirstOrDefault(r => r.GetProperty("id").GetString() == "essence-greater");
+        Check("O#4 Magic T2+ activeRoutes summary matches recommended route and includes essence-greater ref",
+            recRoute.ValueKind == JsonValueKind.Object
+            && arSummary.Contains(recRoute.GetProperty("name").GetString()!)
+            && essRoute.ValueKind == JsonValueKind.Object
+            && essRoute.GetProperty("isReferenceOnly").GetBoolean());
+    }
+
+    // Medium #5: PlanStepDto.targetId points precisely to the remaining target (Suffix) when Prefix target is already Done
+    {
+        var b5 = new CraftAppBridge();
+        string itemWithLife = """
+Item Class: Gloves
+Rarity: Rare
+Test Gloves
+Titan Gauntlets
+--------
+Requirements:
+Str: 67
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Stalwart" (Tier: 2) }
++85 to maximum Life
+""";
+        b5.ProcessMessageJson(JsonSerializer.Serialize(new { type = "parseItem", text = itemWithLife }));
+        b5.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:IncreasedLife\",\"checked\":true}");
+        var st5 = FirstState(b5.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:FireResistance\",\"checked\":true}"));
+        var step0 = st5.GetProperty("plan").GetProperty("steps").EnumerateArray()
+            .First(s => !s.GetProperty("optional").GetBoolean() && s.GetProperty("targetIndex").ValueKind == JsonValueKind.Number);
+        Check("O#5 PlanStepDto.targetId matches remaining suffix target",
+            step0.GetProperty("targetIndex").GetInt32() == 0
+            && step0.GetProperty("targetId").GetString() == "fam:FireResistance"
+            && st5.GetProperty("targets")[0].GetProperty("done").GetBoolean());
+    }
+
+    // Medium #6: CostFirst returns Recommended == null when all priced routes are TooExpensive even if an unpriced route exists
+    {
+        var cmpAllPricedExp = RoutePlanner.Rank(new List<RouteOption>
+        {
+            new("a", "Priced A", new[] { "exalted" }, 10, 100, "", ""),
+            new("b", "Priced B", new[] { "exalted" }, 20, 500, "", ""),
+            new("u", "Unpriced U", new[] { "chaos" }, 15, null, "", ""),
+        }, RouteMode.CostFirst, cheapestFinishedChaos: 50);
+        Check("O#6 CostFirst does not pick unpriced route when all priced routes exceed cap",
+            cmpAllPricedExp.Recommended is null && cmpAllPricedExp.Summary.Contains("買成品"));
+    }
+
+    // Medium #7: openUrl blocks UserInfo and non-default port
+    {
+        string? opened = null;
+        var b7 = new CraftAppBridge(new BridgeServices { OpenExternalUrl = u => opened = u });
+        Check("O#7 openUrl blocks user:pass@github.com",
+            HasToastWarn(b7.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"https://user:pass@github.com/a/b\"}")) && opened is null);
+        Check("O#7 openUrl blocks non-default port :8443",
+            HasToastWarn(b7.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"https://github.com:8443/a/b\"}")) && opened is null);
+        Check("O#7 openUrl allows clean https default port",
+            !HasToastWarn(b7.ProcessMessageJson("{\"type\":\"openUrl\",\"url\":\"https://github.com/a/b\"}")) && opened == "https://github.com/a/b");
+    }
+
+    // Low #10: Ring ilvl 75 FireResistance T1 unreachable 0% step has expectedCostChaos == null
+    {
+        var b10 = new CraftAppBridge();
+        string ring75 = """
+Item Class: Rings
+Rarity: Rare
+Low Ring
+Iron Ring
+--------
+Item Level: 75
+--------
+{ Prefix Modifier "Stalwart" (Tier: 2) }
++55 to maximum Life
+""";
+        b10.ProcessMessageJson(JsonSerializer.Serialize(new { type = "parseItem", text = ring75 }));
+        b10.ProcessMessageJson("{\"type\":\"toggleTarget\",\"id\":\"fam:FireResistance\",\"checked\":true}");
+        b10.ProcessMessageJson("{\"type\":\"setPrice\",\"key\":\"exalted\",\"value\":2}");
+        var st10 = FirstState(b10.ProcessMessageJson("{\"type\":\"setTargetTier\",\"id\":\"fam:FireResistance\",\"minTier\":1}"));
+        var step0 = st10.GetProperty("plan").GetProperty("steps").EnumerateArray()
+            .First(s => !s.GetProperty("optional").GetBoolean() && s.GetProperty("targetIndex").ValueKind == JsonValueKind.Number);
+        Check("O#10 unreachable 0% step expectedCostChaos is null",
+            step0.GetProperty("expectedCostChaos").ValueKind == JsonValueKind.Null);
+    }
+
+    // Low #17: chaos-erasure deducts fractured mod on same side; exalt-homogenising has omen-homogenising icon;
+    //          desecrated-echoes uses 1-(1-p*pTier)^2; reforge-bench resets slot counts
+    {
+        var fracSideState = new CraftState
+        {
+            Rarity = "Rare", OpenPrefix = 0, OpenSuffix = 1, TotalMods = 5,
+            ClassKey = "gloves_str", ItemLevel = 82,
+            PrefixMods = 3, SuffixMods = 2,
+            HasFractured = true, FracturedPrefixMods = 1,
+            PresentFamilies = new() { "IncreasedAccuracy", "IncreasedArmour", "IncreasedMana" },
+            FracturedFamilies = new() { "IncreasedAccuracy" },
+        };
+        var lifeTgt = new CraftTarget("最大生命", "Prefix", "", "", "IncreasedLife");
+        var fracCmp = RoutePlanner.Compare(fracSideState, lifeTgt, 10, new CurrencyPrices { Chaos = 1, OmenErasure = 5 }, RouteMode.MaxChance);
+        var ce = fracCmp.Routes.First(r => r.Id == "chaos-erasure");
+        var poolProbLife = AffixDb.PoolProbability("gloves_str", 82, "IncreasedLife", fracSideState.PresentFamilies, 0, 1, true)!.ProbPct;
+        // 3 prefix mods - 1 fractured = 2 removable -> removeOk = (2-1)/2 = 0.5 (not 2/3)
+        Check("O#17 chaos-erasure deducts fractured mod on same side",
+            ce.SuccessPct is { } cep && Math.Abs(cep - 0.5 * poolProbLife) < 1e-6 && ce.Detail.Contains("破裂詞"));
+
+        Check("O#17 exalt-homogenising includes omen-homogenising icon ID",
+            R(cmpMax, "exalt-homogenising").IconIds.Contains("omen-homogenising"));
+
+        var (condP, _, _) = RoutePlanner.TierConditionalProb("gloves_str", 82, "FireResistance", 0, 2);
+        var normalFrPool = AffixDb.PoolProbability("gloves_str", 82, "FireResistance", Array.Empty<string>(), 1, 1, true, maxTier: 2)!.PoolFamilies;
+        double expectedEcho = (1.0 - Math.Pow(1.0 - (3.0 / normalFrPool) * condP, 2)) * 100.0;
+        var actualEcho = cmpFrT2.Routes.First(r => r.Id == "desecrated-echoes").SuccessPct!.Value;
+        Check("O#17 desecrated-echoes uses 1-(1-(3/N)*pTier)^2",
+            Math.Abs(actualEcho - expectedEcho) < 1e-6);
+
+        var rbPlan = Planner.BuildDynamic(dynState, dynTargets, dynPrices, RouteMode.MaxChance,
+            routeOverrides: new Dictionary<int, string> { [0] = "reforge-bench" });
+        // After reforge-bench on step 0 (prefix target), item resets to fresh 1P/0S (2 open P, 3 open S), so step 1 has both sides open -> exalt-omen exists!
+        Check("O#17 reforge-bench resets slot counts for step1",
+            rbPlan.Steps[1].RouteOptions.Any(r => r.Id == "exalt-omen")
+            && rbPlan.Steps[1].RouteOptions.Any(r => r.Id.StartsWith("desecrated")));
+    }
+}
+
+static bool TestResetHelper(CraftSession s) { s.Reset(); return true; }
+static bool TestApplyFlags()
+{
+    var s = new CraftSession("Rare", 2, 2);
+    if (s.ApplyResult("Prefix", "+50 最大生命", 3, "IncreasedLife", "褻瀆", isDesecrated: true) is not null) return false;
+    if (s.DesecratedCount != 1) return false;
+    if (s.ApplyResult("Prefix", "+40 最大魔力", 3, "IncreasedMana", "褻瀆2", isDesecrated: true) is null) return false; // duplicate rejected
+    if (s.ApplyResult("Suffix", "+30% 火抗", 2, "FireResistance", "精髓", isEssence: true) is not null) return false;
+    if (!s.HasEssenceMod) return false;
+    if (s.ApplyResult("Suffix", "+20% 冰抗", 3, "ColdResistance", "精髓2", isEssence: true) is null) return false; // duplicate rejected
+    return true;
 }
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");
