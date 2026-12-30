@@ -18,7 +18,7 @@ internal static class TradeChecker
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     static TradeChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.13 (personal price check)");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/2.0 (personal price check)");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 
@@ -127,7 +127,7 @@ internal static class MaterialPrices
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     static MaterialPrices()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.13 (personal price check)");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/2.0 (personal price check)");
     }
 
     // material id -> (poe.ninja category, poe.ninja line id)
@@ -137,7 +137,7 @@ internal static class MaterialPrices
         ("augmentation", "Currency", "aug"),
         ("regal", "Currency", "regal"),
         ("exalted", "Currency", "exalted"),
-        ("greater-exalted", "Currency", "greater-exalted-orb"),
+        ("exalted-greater", "Currency", "greater-exalted-orb"),
         ("chaos", "Currency", "chaos"),
         ("annulment", "Currency", "annul"),
         ("divine", "Currency", "divine"),
@@ -159,7 +159,7 @@ internal static class MaterialPrices
         ("bone-ancient-jawbone", "Abyss", "ancient-jawbone"),
         ("bone-ancient-collarbone", "Abyss", "ancient-collarbone"),
         // v1.11/v1.12 route materials (verified live on poe.ninja 2026-12-29)
-        ("perfect-exalted", "Currency", "perfect-exalted-orb"),
+        ("exalted-perfect", "Currency", "perfect-exalted-orb"),
         ("fracturing", "Currency", "fracturing-orb"),
         // Note: omen-of-homogenising-exaltation removed in 1.0.0c; kept graceful (stays 0/未計 if absent)
         ("omen-homogenising", "Ritual", "omen-of-homogenising-exaltation"),
@@ -167,9 +167,11 @@ internal static class MaterialPrices
         ("omen-necromancy-dextral", "Ritual", "omen-of-dextral-necromancy"),
         ("omen-echoes", "Ritual", "omen-of-abyssal-echoes"),
         ("omen-light", "Ritual", "omen-of-light"),
-        ("omen-erasure", "Ritual", "omen-of-sinistral-erasure"),
-        ("omen-erasure-dextral", "Ritual", "omen-of-dextral-erasure"),
-        ("perfect-essence", "Essences", "perfect-essence-of-the-body"),
+        ("omen-sinistral-erasure", "Ritual", "omen-of-sinistral-erasure"),
+        ("omen-dextral-erasure", "Ritual", "omen-of-dextral-erasure"),
+        ("omen-sinistral-crystallisation", "Ritual", "omen-of-sinistral-crystallisation"),
+        ("omen-dextral-crystallisation", "Ritual", "omen-of-dextral-crystallisation"),
+        ("essence-perfect", "Essences", "perfect-essence-of-the-body"),
         // v1.12 live-verified Forgemarks (poe.ninja type=Forgemarks, 2026-12-29)
         ("forgemark-crimson-iron", "Forgemarks", "crimson-iron"),
         ("forgemark-scarlet-hide", "Forgemarks", "scarlet-hide"),

@@ -1,176 +1,41 @@
-# PoE2 做裝顧問 v1.13.1 使用說明
+# PoE2 做裝顧問 v2.0.0 使用說明
 
-跟 PSYPOE 條片嘅概念（做裝模擬、詞綴概率、成本與市集比價）做嘅原創程式。
-註：PSYPOE 本身公開資料未能核實（官網/repo/授權都搵唔到），所以呢個係按功能概念原創實現，冇抄任何代碼。
+跟 PSYPOE 條片嘅概念（做裝模擬、詞綴概率、成本與市集比價）做嘅原創程式，全面升級為 WebView2 暗黑 PoE2 金屬風互動工作台。
 
-## v1.13.1 覆核修正（2026-12-30，任務 0009 L11：珠寶 Forgemark 專用 Raw Bloodstone）
-- **珠寶 Forgemark 路線修正**：按 Nene 覆核指正並經 poe.ninja＋poe2db 雙重核實，稀有珠寶有專用 Forgemark 材料 **Raw Bloodstone**（任何 ilvl 適用、冇 Greater/Perfect 檔、結果變 Fractured 鎖死）。移除 v1.13.0 對珠寶 Forgemark 嘅錯誤排除，改出 `Raw Bloodstone` 路線、`MaterialPrices` 接入 poe.ninja `Forgemarks` 分類 `raw-bloodstone` 即時價，並修正珠寶 `ilvl > 64` 策略提示（唔再誤報防具 Hide 檔次跳升）。
+> **系統要求**：Windows x64（Windows 11 內建 **Microsoft Edge WebView2 Runtime**；部分 Windows 10 若缺少，程式會彈繁中提示並提供 Microsoft Evergreen 官方下載頁）。
 
-## v1.13.0 全面檢核重整（2026-12-30，任務 0009：全線程式碼與做裝邏輯審查修復）
-- **規劃與模擬邏輯（Planner / SimulateCost）**：
-  - 修復白裝／2 詞藍裝升稀有（Regal）後未擴展稀有空位（3/3，珠寶 2/2）導致誤出無效石騰位步嘅 bug；`SimulateCost` 同步一致。
-  - 修復繁中白裝「普通」未正規化為 `Normal`、滿位但 `TotalMods=0` 時無效石成功率變 `0%`、可選褻瀆步成本固定用防具肋骨（改按部位用顎骨／鎖骨／頭骨／肋骨）。
-- **詞綴池與解析（ItemParser / AffixDb）**：
-  - 修復有權重類別中個別缺權重 family（例戒指／項鍊施法速度、手套暴擊率，`weight==1` 標記）誤報 `0%`（變 1000 次崇高）嘅 bug，改回退等機率估計並註明。
-  - 修復雙行複合詞被拆成兩條詞、繁中 `+力量` 詞覆蓋需求屬性導致裝甲類別錯配、繁中武器屬性漏濾、提醒文字被當詞綴、普通複製 `(implicit)`/`(fractured)` 未辨識。
-  - 補齊 `精魂`、`全元素抗性`、`偷取生命`、`施法速度` 別名，並避免複合護甲＋生命誤命中純最大生命。
-- **實作進度與路線比較（Session / Routes / Trade）**：
-  - 已揭露嘅褻瀆前綴／後綴納入 `SessionMod` 與 `FamiliesOnItem`，解決 `MaxPrefix`/`TotalMods` 漏計同 `Fracturing` 可破裂詞數雙扣問題。
-  - `Undo`/`Reset` 快照補齊 `ClassKey`/`ItemLevel`/`DesecratedCount`/`HasFractured`/`HasEssenceMod`；珠寶藍升黃上限修正為 2/2。
-  - `RoutePlanner.Rank` 排除毀裝三合一（`IsRestart`）唔作最抵基準（避免平底材令保留現裝路線全標太貴），並對珠寶排除唔適用嘅 Forgemark 路線。
-  - `TradeChecker` 改用 `JsonSerializer.Serialize` 安全跳脫查詢字串；`MaterialPrices` 共用靜態 `HttpClient` 並容忍跨分類重覆 `ninjaId`。
-- **WinForms 介面穩定性（Program）**：
-  - 修復 `Theme` 每次取字體 `new Font`、每次重繪 `RenderPlanFlow` 洩漏控件與 `ToolTip` 嘅 GDI handle 洩漏問題；自動查材料價後即時重繪計劃與路線；手動改空位保留已解析裝備類別／ilvl；下拉選單改用 `session.PresentFamilies()` 排除已有詞。
+## v2.0.0 重構亮點（2026-12-30）
+1. **WebView2 單檔離線工作台**：薄 WinForms + WebView2 Host，全部 UI（HTML/CSS/JS）、詞綴庫與 **56 個真遊戲 PNG 圖示** 嵌入程式資源，經記憶體路由 `https://poe2craft.local/*` 離線供應（零外部 CDN、嚴格 CSP、`openUrl` 域名白名單防繞過）。
+2. **Tier-aware 機率引擎**：目標詞可設定最低 Tier 門檻（任何 Tier / T1 / T2+…）；底材 ilvl 唔夠出要求嘅 Tier 時誠實回傳 `0%`（唔會跌回假估計）；無權重類別（雙手劍／珠寶等）以等階比例估算並清楚標示；褻瀆計算條件機率 `P(Tier ≤ mt | family)`；Essence 於指定具體 Tier 時誠實列為「固定階數保底參考」。
+3. **動態路線規劃引擎與模式拍板（Round 2 A1）**：
+   - `Planner.BuildDynamic` 與 `SimulateDynamicCost` 逐步呼叫 `RoutePlanner.Compare`，主線直接推薦真正材料（如 Perfect Exalt、Sanguine Iron Forgemark、Raw Bloodstone、Ancient Bone 等）並支援手動切換步驟路線（`selectRoute`）同步重算成本與模擬。
+   - **最大機率模式**：選出真正最高成功率路線作首選，若成本超標則顯示紅色警告並提供「唔超標最抵替代」。
+   - **成本優先模式**：嚴格排除超標路線；全部太貴則建議買成品（instant buyout）。
+4. **互動裝備圖與嚴格達標判定**：支援原地修改詞綴／Tier（`updateMod`）、移除（`removeMod`，保護破裂詞）、切換破裂鎖定（`toggleFractured`，最多 1 條且褻瀆唔可破裂）、同邊替換重鑄（`replaceMod`），全部支援完整 `Undo`／`Reset`（保留 `IsFractured`/`IsEssence`/`ImplicitMods` 等資料）。已有弱階目標詞會標記 `△ 未達標` 並容許 Forgemark / 混沌石＋Erasure 替換升階。
+5. **47 格獨立價格與 0009 收尾修復**：對齊 poe.ninja 5 個 canonical key（`exalted-greater`, `exalted-perfect`, `essence-perfect`, `omen-sinistral-erasure`, `omen-dextral-erasure`）並補齊 `Crystallisation` Omen 報價；10 種 Forgemark（含珠寶專用 `Raw Bloodstone`）同 10 種 Bone 全數獨立顯示，絕不交叉預填；珠寶 `ilvl` 提示加入低 ilvl 失去高 Tier 檢查；`parseItem` 必清舊成品價快取。
 
-## v1.12.1 修復（2026-12-29，任務 0005：Lam 報實作進度 %IPD 唔顯示已達成＋已有詞綴只剩數字）
-- **已有詞綴保留詞名＋數值**：抽出 `CraftSession.ResolveActualInput`；下拉揀詞再打數值（例 `150`、`20`）唔再掉走下拉詞名變成「`[前綴] 150`」，改為合併詞名＋數值（例「`[前綴] 增加150%物理傷害`」）；只打數值冇揀下拉時亦自動承接同邊當前目標詞名。
-- **繁中 %物理傷害（%IPD）目標判定修復**：`AffixDb.AliasMatches` 補齊 `增加...%物理傷害`、`%物理傷害`、`IPD` 等繁中寫法（同時排除複合命中、附加扁平物傷、全域物傷）；`ApplyResult` 自動反推 `family`，`MatchesTarget` 加 alias 雙向核對。
-
-## v1.12 更新（2026-12-29，任務 0004 P0+P1：成品比價底座修復 + 每步停手檢查 + ilvl≤64 策略警告）
-- **F4 官方 TradeStatId 接入＋漏篩標示**：`RefreshTargets` 由 `AffixDb` 載入嘅目標詞改為接入已核實官方 `TradeStatId`（生命／火冰電抗／攻速／+近戰技能），唔再寫死空字串；查成品價時明列「實際送出篩選詞」同「⚠ 部分未篩選詞」（唔估／唔寫假 ID）。
-- **F5 成品價快取生命週期修復**：貼新裝備（`ParseItem`）自動清空舊 `_cheapestFinished` 同查價時間戳；查完成品價後即時重繪右邊路線卡同每步停手檢查，唔再殘留上一件裝嘅成品價。
-- **F1 排除 Implicit 誤計＋補齊材料即時查價**：
-  - `Catalog.ItemHas` 只計 `Prefix`/`Suffix`/`Explicit`/`Desecrated`，唔再將底材自帶 `Implicit`（例黃玉戒電抗）、`Rune`、`Enchant` 誤當 explicit 詞塞入成品搜尋。
-  - `MaterialPrices` 新增即時拉取 poe.ninja `Forgemarks` 分類（平檔 Max ilvl 64：Crimson Iron／Scarlet Hide／Vermilion Gold；Greater 35+：Sanguine Iron／Incurable Hide／Auric Gold；Perfect 50+：Sovereign Iron／Undying Hide／Eternal Gold），以及 `Abyss` 嘅 `Preserved Cranium`（珠寶）、`Gnawed`（Max ilvl 64）、`Ancient` 各部位同 `Ritual` 嘅 `Dextral Necromancy`／`Dextral Erasure`（2026-12-29 實測核實）。
-  - 部位分開對應：腰帶 Forgemark 用 Hide、Bone 用 Collarbone（唔共用）；珠寶 `BonePrice` 修正為 `BoneCranium`（唔再跌落 `BoneRib`）。
-- **P1-E 每步快取停手檢查**：每步流程卡頂部自動以快取成品價比較「呢步預期成本＋剩餘累計預期成本 vs 成品最平價」，超價標紅 `■ 停手`；附查價時間戳，唔每步打官方 API（避 429）。
-- **P1-B ilvl>64 策略警告**：解析裝備／產生計劃時，若 `ilvl > 64`，警告平檔重鑄同破碎骨 Gnawed（Max ilvl 64）用唔到、顯示平檔 vs Greater 實際價差，並按 `AffixDb` 自動列出鎖 `ilvl ≤ 64` 會失去邊啲高 Tier（ilvl 65–82）；`ilvl ≤ 64` 路線會列出平檔 Forgemark。
-
-## v1.11 更新（2026-12-29，Lam：加入褻瀆/重鑄等機制，最大機率；成本太貴唔好用，寫備注）
-- 下一步候選路線比較表（右邊流程圖頂 + 文字版）：崇高（鎖邊/唔鎖/Greater/Perfect 最低詞級）、
-  Homogenising 同類 Omen（池收窄到同已有詞同 tag）、褻瀆 Bone+Necromancy 三揀一
-  （命中=3÷池，池=普通池+褻瀆專屬；Ancient 最低詞級40；Echoes 兩組三揀一 1-(1-3/N)²；
-  一件一條，唔啱 Light+無效移除重試）、Essence 保底（Greater 魔法→稀有 100%；
-  Perfect 稀有移除一條加保底，替代詞會講明）、聯盟重鑄 Forgemark（標記換走垃圾詞、
-  一次性、結果 Fractured 鎖死；Greater/Perfect 最低詞級 35/50）、混沌+Erasure 滿位換詞、
-  三合一重鑄 Forgemaster Bench（毀裝重做，唔同保留現裝比較，唔做首選）、
-  Fracturing 鎖好詞（≥4 可破裂詞，鎖中指定 1/N）、Vaal 標危險唔推薦。
-- 模式：最大機率優先 / 成本優先（最抵=每1%成功率成本最低）；標最高成功率同最抵。
-- 成本守則：每條路線備注寫成本判斷；預期成本 > 成品價（查完成品價後自動用），
-  或每1%成本 > 最抵路線 5 倍 → 標「太貴，唔建議用」講原因，唔做首選；
-  最大機率模式都唔推天價路線。價未知嘅路線成本標未計，唔當平。
-- 填一步實際結果後路線即時重算（左右同步）。成功率全部 v1.10 池計法。
-- 限制：褻瀆專屬池數目只核實雙手劍（前9/後8），其他類型成功率係上限估計；
-  三揀一假設三個唔同 family 不放回、Echoes 兩組獨立；Essence 對照只入已核實常見目標；
-  新材料自動查價 id 係 best-effort，查唔到要手填。測試 253/253，WinForms build 0 error。
-  （2026-12-29 一日一次 upload 上 GitHub。）
-
-## v1.10 更新（2026-12-29，Lam 質疑成功率點計：詞綴唔會重覆、前後綴池分開）
-- 舊算法問題：成功率係固定估計%（例如 +%物攻 6%、+melee 4%），冇按裝備類型詞綴池計、
-  冇排除已有詞綴，數字來歷不明。
-- 新算法：成功率 = 目標權重 ÷ 池總權重。池按裝備類型（連力/敏/智變體）、ilvl 可 roll Tier、
-  前綴/後綴分池（Omen 鎖邊；冇 Omen 兩邊都有空位時前+後綴合併一池按權重抽，唔係五五開揀邊；
-  一邊滿就只出另一邊）、貨幣最低詞綴等級（Greater 崇高 35 / Perfect 50，步驟明細列埋嗰兩檔機率）。
-- 已有詞綴同 mod group 唔會重覆出：由池排除、分母重新歸一化。每完成一步填實際詞（中目標或垃圾詞都計），
-  嗰個 family 退出池，下一步成功率即時按新池重算（通常升）。
-- 權重：poe2db 有權重（防具/腰帶/戒指/項鍊）用權重，連最高 Tier 機率都計；冇權重（雙手劍/珠寶/
-  力敏智身甲）假設池內每個 family 等機率，標估計值，family 內 Tier 分佈分唔到。
-  affixes.json 有 mod group 欄位（families），目前每條都係單一 group = family 本身。
-- 每步顯示計算明細：分子/分母、池 family 數、排除咗邊啲、公式；流程卡顯示一行池公式。
-  累計聯合率 = 各步按當時池計嘅機率相乘；失敗率 = 100 − 成功率。成本模擬同步用池機率。
-- Greatsword ilvl80 示範重算（起點已有命中前綴、力量後綴）：+%物攻 1÷7=14.29%（舊 6%）、
-  flat 1÷6=16.67%（舊 6%）、+melee 1÷18=5.56%（舊 4%），聯合 0.132%（舊 0.0144%，低估約 9 倍）。
-  原因：雙手劍前綴池得 8 個 family，已有/已中再排除，分母細。
-- 限制：認唔到嘅已有詞（例如雙手劍上面嘅火抗，唔喺該池）唔會排除；Essence/褻瀆等特殊池未入；
-  白裝/魔法起步嘅基礎步驟隨機詞未逐條模擬，嗰段機率係近似。冇池數據先用手填估計，會講明。
-- 邏輯測試 229/229 通過。本地版：未 upload GitHub、未打包 zip，等 Lam 叫先做。
-
-## v1.9 更新（2026-12-29，Lam 意見：互動逐步實作，左右同步）
-- 左邊③目標詞綴下面加「實作進度」：目前狀態（前綴 x/3、後綴 x/3、已有詞、目標達成邊啲）、
-  而家做邊步（材料／單次成功率／失敗率／剩餘一次過成功率／預期剩餘成本）。
-- 完成一步後填實際出嘅詞綴（下拉揀該類型/ilvl 可 roll 詞綴 + Tier，或打實際數值文字），
-  撳「確認呢步結果」：左邊狀態同右邊流程即時一齊更新——已完成步打勾、當前步高亮、
-  下一步材料／成功率／失敗率／累計聯合／預期剩餘成本／失敗分支全部按新狀態重算
-  （中目標跳過該目標；出垃圾詞填滿一邊自動改無效石騰位；一邊滿唔再建議 Omen）。
-- 或者貼上更新後裝備文字（Ctrl+Alt+C）成個狀態同步；填錯「復原一步」，「重置進度」返第一步。
-- 改③目標勾選／機率、手動空位（未開始實作時）都即時重算右邊，左右永遠一致。
-- 稀有度自動推進：白裝填第一詞變魔法、魔法滿 2 詞後填詞（富豪/Essence）變稀有。
-- 邏輯測試 193/193 通過（含 Greatsword 逐步模擬：中目標／出垃圾／復原／重置／全達成／貼上同步）。
-- 本地版：未 upload GitHub、未打包 zip，等 Lam 叫先做。
-
-## v1.8 更新（2026-12-29，Lam 意見：失敗分支做埋圖顯示）
-- 計劃流程圖失敗分支圖像化：每步主卡下面有「✗ 失敗 X% ↓」分叉，失敗選項變成獨立卡，
-  有材料真圖示（換底材／繼續 Exalt／無效石指定邊救援／混沌+削切／賣走止蝕等）、做法同成本／次。
-- 分類用符號+文字+顏色三重標示（↻繼續試／⟲換底材重做／⚒救援／✗唔好做／■止蝕／✓接受停手），
-  危險分支紅框 ✗；成功去下一步標「✓ 成功 →」。唔只靠顏色。
-- 補返混沌石價格格（自動查價會填），失敗卡成本唔再漏計混沌石。
-- 成功率顯示：每步卡有單次成功率、平均試幾多次、累計到呢步聯合成功率、失敗率去失敗分支；
-  流程尾有「成個計劃一次過成功率」（各目標步機率相乘，例 6%×6%×4%=0.0144%）。
-  機率來源標明 poe2db 權重或估計值（雙手劍／珠寶係估計值），唔係官方權重。
-- 流程圖區加高、可捲動；邏輯測試 154/154 通過。
-
-## v1.7 更新（2026-12-29，成本誠實度）
-- Essence 步驟分開用 Essence 價（Greater Body 代表，查唔到標未計，唔冒充 Regal 價）；
-  Desecrated Bone 計入 Preserved Rib/Jawbone/Collarbone 價（可選，未入總成本）。
-- 預期成本／模擬 p90 明確標下限（未計滿位救援、Gold fee、可選步驟、spread）；
-  材料價標 poe.ninja 單一參考價，非即時買入價。測試 125/125。
-
-## v1.6 更新（2026-12-29，按 Mobalytics 做裝教學審計修正）
-- 修正：蛻變石唔可以重洗魔法裝（PoE2 冇改造石/重鑄石），出唔到目標換底材；加點金石路徑說明（白/魔法→稀有 4 詞，原有詞唔保留）。
-- Unique 裝直接攔截，唔再出做裝計劃。
-- 魔法裝已滿 2 詞唔再建議增幅石，成本同步修正。
-- Greater/Perfect 最低詞綴等級寫啱：蛻變/增幅 44/70，富豪/崇高/混沌 35/50，ilvl 低過門檻用唔到。
-- Essence：一件裝同時只可以有一條 Essence 詞；Perfect Essence 配 Crystallisation Omen 指定移除邊邊。
-- 神聖石唔會升 Tier，數值上限係該 Tier 範圍。
-- 預期成本標明係下限：崇高失敗都會填空位，未計滿位救援成本。
-- 邏輯測試 102/102 通過。
-
-## v1.5 更新（2026-12-29，Lam 捉到嘅邏輯 bug）
-- **Omen 唔再亂建議**：之前計劃對每個目標都加左旋/右旋 Omen。實際上另一邊（前綴/後綴）已滿時，崇高石只能加呢邊，食 Omen 指定邊完全浪費。例如前綴點滿 3 條之後點後綴，唔使右旋；後綴滿點前綴，唔使左旋。而家計劃逐步模擬空位變化，兩邊都有空位先建議 Omen，成本模型同模擬同步修正。
-- 示範（Greatsword ilvl80，+%物攻/flat物攻/+melee）預期成本由約 64.7 chaos 修正為約 46.4 chaos（≈2.4 divine，連基礎步驟；模型仍偏樂觀）。
-- 邏輯測試 94/94 通過（新增 Omen 回歸測試）。
-
-## v1.4 更新（2026-12-29，Lam 意見：遊戲圖示 + UI 美化）
-1. **圖示流程用遊戲圖示**：計劃步驟卡改用 PoE2 真遊戲圖示（34 種材料：蛻變/增幅/富豪/崇高/混沌各階、無效、神聖、左旋/右旋提升·抺除·廢止之兆、削切、光明之兆、精髓各階、褻瀆 Bone 三種、破裂石），嵌入程式離線顯示；每卡仲有相關材料小圖示列（hover 睇名）。註：Greater/Perfect 貨幣遊戲入面同普通版共用同一圖示，靠標籤分階；精髓以肉體精髓圖示代表。
-   圖示版權屬 Grinding Gear Games，經 poe2db.tw 取得，個人工具用途；本程式非官方工具，與 GGG 無關。
-2. **UI 美化（PoE2 暗黑金屬風）**：深色底、金色/銅色邊框卡片、稀有度色（魔法藍/稀有黃/獨特橙）、材料價格格加圖示。對比逐對計過全部達標（主文字 14.7–17.2:1、次文字 10.5–12.3:1、金色 7.0–8.2:1），高 DPI 容器佈局不變。
-3. 功能邏輯不變，邏輯測試 83/83 通過（含圖示嵌入對應測試）。
-
-## v1.3 更新（2026-12-29，Lam 三點意見）
-1. **詞綴按類型+ilvl 篩選**：解析裝備後，目標詞綴清單只顯示該裝備類型（連力/敏/智變體）同 ilvl 可以 roll 嘅詞綴，顯示最高可達 T 階同數值範圍，機率按 poe2db 權重計。數據來源 poe2db.tw Modifiers（CC BY-NC-SA 3.0，2026-12-29 擷取，32 類：手套/頭/身/鞋/腰帶/戒指/項鍊/雙手劍/珠寶，819 詞綴家族）。雙手劍同珠寶 poe2db 冇權重數據，嗰啲機率標估計值可改。
-2. **圖示流程計劃**：計劃步驟變成材料圖示卡（自繪色珠+字，唔用遊戲美術）加箭嘴 ➜ 連接，每卡有機率/平均次數/成本，卡底有「↳ 出唔到」失敗分支。
-3. **材料自動查價 + 自動對比**：唔使再輸入材料價格。撳「一鍵：自動查價＋計劃＋成品對比」：自動查貨幣/Omen/Essence 價（poe.ninja Currency Exchange 數據——貨幣經遊戲內 Currency Exchange 交易，官方 trade instant buyout 查唔到貨幣 listing，已核實）、計預期總成本、查官方交易 instant buyout 成品，貴過成品紅字警告並列成品。價格格仔可手動覆寫；查唔到會講明，唔亂作價。
-
-## v1.1 UI 更新（2026-12-29）
-- 跟 program_ui_design 規則重做介面：PerMonitorV2 高 DPI（4K）、容器佈局唔用死座標、MinimumSize。
-- 深色主題語意色 token，文字/背景對比逐對計過（主文字 12.9–16.3:1、次文字 8.6–10.9:1，全部 ≥4.5:1）。
-- 版面分區卡：①貼裝備 ②手動設定 ③目標詞綴 ④貨幣價格 ⑤出計劃/比價；右邊解析/計劃/比價結果。
-- 一個 primary 主掣、控件高 36、4px 間距尺度、字體尺度；警告/成功橫額（顏色+圖示文字）、狀態列、查價時掣停用顯示「處理緊」。
-- 功能邏輯不變，邏輯測試 45/45 通過。實機 Windows/4K 排版仍未驗（開發環境 Linux）。
+## 舊版相容與自動更新
+- 支援 GitHub 自動更新檢查（`version.json` → 下載核對 SHA256 → staging 替換 `.exe`＋備份還原）。
+- 建置單檔發佈已啟用 `<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>`，與現有 `.update-apply.bat` 替換機制相容。
+- 程式啟動例外與詳細錯誤寫入 `%LOCALAPPDATA%\PoE2CraftAdvisor\crash.log`。
 
 ## 點用
-1. 解壓 zip，開 `app/PoE2CraftAdvisor.exe`（Windows x64，免安裝）。
-2. 遊戲入面對住件裝撳 **Ctrl+Alt+C** 複製，返程式撳「由剪貼簿貼上並解析」
-   （或者貼入文字框再撳「解析裝備」）。程式會顯示前綴/後綴已用同空位、每條 Tier。
-   冇進階複製標記嘅話，手動填空前綴/空後綴。
-3. 左邊揀你想要嘅目標詞綴（例如仲有兩個前綴未點，想出生命+%護甲，就勾嗰兩條）。
-   機率 % 係估計值，可以改——官方冇公開真實權重，唔好當準確概率。
-4. 撳「一鍵：自動查價＋計劃＋成品對比」，材料價自動查自動填，唔使輸入。
-5. 撳「產生一步一步計劃」：每一步用咩貨幣/Omen、估計機率、預期成本、
-   出唔到想要點救（無效石/混沌石+Whittling/Essence/褻瀆/賣走止蝕）。
-6. 撳「模擬成本分佈」：20,000 次模擬，中位數/平均/90% 成本上限。
-7. 撳「查成品價並對比」：查官方交易 **instant buyout** 成品（底材+目標詞綴篩選），
-   列賣家 account、價格、whisper、搜尋連結。如果預期做裝成本貴過成品，
-   會紅字警告「唔好做，直接買」。
+1. 解壓 zip，執行 `PoE2CraftAdvisor.exe`。
+2. 遊戲內對住裝備撳 **Ctrl+Alt+C** 複製，切返程式貼上或按剪貼簿提示「解析」／「同步」。
+3. 左側勾選目標詞綴並按需要設定 Tier 門檻（T1 / T2+…）；右上切換「最大機率優先」或「成本優先（最抵）」。
+4. 打開價格抽屜撳「自動查材料價」（poe.ninja 參考價，單一參考價不含 spread / Gold fee），再按需要手動覆寫 47 格任意一格。
+5. 撳「查成品價並對比」（官方 trade2 `securable` instant buyout）啟用每步停手檢查，並按「模擬成本分佈」跑 20,000 次動態蒙地卡羅模擬。
 
-## 機制依據（PoE2 1.0，已核實）
-- 稀有裝 3 前綴+3 後綴（珠寶 2+2）；魔法 1+1。
-- 蛻變→魔法、增幅→魔法加詞、富豪→稀有加詞、崇高→稀有加詞、
-  混沌→隨機移除一條再加一條（唔係全洗）、無效→隨機移除、神聖→重 roll 數值。
-- Greater/Perfect 貨幣有最低詞綴等級（崇高 35/50，soft floor 例外）。
-- Essence：Lesser/普通/Greater 魔法→稀有保底指定詞；Perfect 對稀有移除一條加特殊詞。
-- Omen：Sinistral=前綴、Dextral=後綴；Whittling 配混沌石移除最低等級詞；
-  Sinistral/Dextral Annulment 指定移除邊邊；Erasure 指定混沌移除邊邊。
-- 褻瀆 Bone 三揀一 reveal，一件裝一條；Fracturing 1.0 要至少 4 條可破裂詞。
+## 開發測試（Linux / 離線）
+```bash
+dotnet run --project poe2-craft-advisor/tests/Tests.csproj -p:UseAppHost=false -p:NuGetAudit=false -p:RestoreSources=/usr/lib/dotnet/library-packs -p:RestoreIgnoreFailedSources=true
+# 啟動本地 UI 測試伺服器（只綁 127.0.0.1）：
+dotnet run --project poe2-craft-advisor/tests/Tests.csproj -- --serve-ui 8765
+```
 
-## 限制（老實講）
-- 機率係估計值，唔係官方權重（GGG 冇公開；poe2db/Craft of Exile 都係社群估算）。
-- 詞綴目錄覆蓋常見目標詞，唔係全底材全詞綴數據庫。
-- 成品搜尋部分詞綴未有官方 stat ID，會漏篩，結果僅供參考，買前睇清楚。
-- 貨幣價要自己填；成品價查官方 API，撞 429 限流會停，隔陣再查。
-- 只查價，唔會幫你買賣/whisper。
-
-## 未驗部分
-開發環境係 Linux，Windows GUI 顯示、剪貼簿、4K 排版、即時查價要喺你部 Windows 驗。
-邏輯層（解析、空位、計劃、成本、警告、模擬）已用自動測試驗證 31/31 通過。
-> **開唔到程式？** 下載後要成個 zip 解壓到資料夾先開 `PoE2CraftAdvisor.exe`，唔好喺 zip 入面直接開、唔好淨係拎 exe 出嚟（旁邊幾個 DLL 要一齊，缺咗會冇反應）。v1.11.1 起出錯會彈訊息，log 喺 `%LOCALAPPDATA%\PoE2CraftAdvisor\crash.log`。
+## 機制與資料來源限制
+- 詞綴池與權重來自 poe2db.tw（CC BY-NC-SA 3.0，2026-12-29），雙手劍／珠寶／力敏智胸甲無權重數據，均以估計值標示。
+- 材料價來自 poe.ninja Currency Exchange 參考價（`omen-homogenising` 於 1.0.0c 後無報價無圖示，保留手動填價）。
+- 成品查詢僅限已核實之官方 `TradeStatId`（不估假 ID），未核實詞綴會明確列為「漏篩詞」。
+- 預期成本與模擬結果皆為下限估計（未計滿位救援疊加、Gold fee 與買賣差價 spread）。
+- 圖示版權屬 Grinding Gear Games（個人工具用途，非官方工具）。

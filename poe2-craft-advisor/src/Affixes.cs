@@ -319,12 +319,25 @@ internal static class AffixDb
     /// <param name="Detail">Human-readable calculation breakdown for the UI.</param>
     internal sealed record PoolCalc(double ProbPct, double? BestTierProbPct, string BestTierLabel,
         double Numerator, double Denominator, string Unit, int PoolFamilies,
-        List<string> ExcludedFamilies, bool WeightsAvailable, string Detail);
+        List<string> ExcludedFamilies, bool WeightsAvailable, string Detail,
+        int? MaxTier = null, bool IsTierFiltered = false);
 
     /// <summary>Family record lookup (tags/side) for route planning.</summary>
     public static AffixFamily? FamilyOf(string classKey, string family) =>
         Classes.TryGetValue(classKey, out var cls)
             ? cls.Families.FirstOrDefault(f => f.Family == family) : null;
+
+    /// <summary>All tiers of a family ordered from best (T1) to worst.</summary>
+    public static List<AffixTier> TiersFor(string classKey, string family) =>
+        FamilyOf(classKey, family)?.Tiers.OrderBy(t => t.Tier).ToList() ?? new();
+
+    /// <summary>Best tier reachable at the given item level (null if family cannot roll).</summary>
+    public static AffixTier? BestReachableTier(string classKey, int ilvl, string family) =>
+        TiersFor(classKey, family).FirstOrDefault(t => t.Ilvl <= ilvl);
+
+    /// <summary>Whether the given tier (or better) is reachable at this item level.</summary>
+    public static bool IsTierReachable(string classKey, int ilvl, string family, int tier) =>
+        tier >= 1 && BestReachableTier(classKey, ilvl, family) is { } best && best.Tier <= tier;
 
     /// <summary>Families on one side sharing any tag with the present mods
     /// (Omen of Homogenising pool restriction).</summary>
@@ -356,12 +369,15 @@ internal static class AffixDb
     /// Perfect Exalted 50, Greater Transmutation/Augmentation 44, Perfect 70;
     /// 0 = normal currency). Tiers below the floor cannot roll; a family whose
     /// tiers are all below the floor (or above ilvl) leaves the pool entirely.
-    /// Returns null when the target family is not in this class / cannot roll.
+    /// <paramref name="maxTier"/> = optional target tier ceiling (e.g. 2 means T2+).
+    /// When the family can roll at this ilvl but NO tier &lt;= maxTier is reachable,
+    /// returns a 0% PoolCalc (never null) so callers do not fall back to a fake rate.
+    /// Returns null only when the target family is not in this class / cannot roll at all.
     /// </summary>
     public static PoolCalc? PoolProbability(string classKey, int ilvl, string targetFamily,
         IReadOnlyCollection<string> presentFamilies, int openPrefix, int openSuffix,
         bool lockToTargetSide, int minModLevel = 0,
-        IReadOnlyCollection<string>? onlyFamilies = null)
+        IReadOnlyCollection<string>? onlyFamilies = null, int? maxTier = null)
     {
         if (!Classes.TryGetValue(classKey, out var cls)) return null;
         var target = cls.Families.FirstOrDefault(f => f.Family == targetFamily);
@@ -402,9 +418,13 @@ internal static class AffixDb
             .Where(t => t.Ilvl <= ilvl && t.Ilvl >= minModLevel)
             .OrderBy(t => t.Tier).ToList();
 
-        var targetTiers = Eligible(target);
-        if (targetTiers.Count == 0) return null; // ilvl / floor gate: cannot roll
+        var targetAllTiers = Eligible(target);
+        if (targetAllTiers.Count == 0) return null; // ilvl / floor gate: cannot roll at all
+        var wantedTiers = maxTier is { } mt
+            ? targetAllTiers.Where(t => t.Tier <= mt).ToList()
+            : targetAllTiers;
         bool targetBlocked = target.ModGroups.Any(blockedGroups.Contains);
+        string tierReqText = maxTier is { } rmt ? (rmt <= 1 ? "T1" : $"T{rmt}+") : "任何 Tier";
 
         var pool = new List<(AffixFamily Fam, List<AffixTier> Tiers)>();
         var excluded = new List<string>();
@@ -423,55 +443,105 @@ internal static class AffixDb
             pool.Add((fam, tiers));
         }
 
+        string bestLabel = $"T{targetAllTiers[0].Tier}（ilvl {targetAllTiers[0].Ilvl}+）";
+        // v2.0: requested tier unreachable at current ilvl/floor -> return honest 0% PoolCalc (NOT null).
+        if (maxTier is { } unreachMt && wantedTiers.Count == 0)
+        {
+            int? reqIlvl = target.Tiers.Where(t => t.Tier <= unreachMt).Select(t => (int?)t.Ilvl).Min();
+            double denomUnreach = cls.WeightsAvailable
+                ? pool.Sum(x => x.Tiers.Where(t => t.Weight > 1).Sum(t => t.Weight))
+                : pool.Count;
+            string reason = reqIlvl is { } ri
+                ? (ilvl < ri
+                    ? $"要求 {tierReqText} 需要底材 ilvl {ri}+，目前底材 ilvl {ilvl} 唔夠（最高只出到 {bestLabel}）"
+                    : $"要求 {tierReqText} 唔喺最低詞級 {minModLevel} 範圍內")
+                : $"呢條詞並無 {tierReqText}";
+            string unreachDetail = $"池計算：{cls.NameTw} ilvl {ilvl}，{sideNote}；{reason}，目標成功率 0%。";
+            return new PoolCalc(0, null, bestLabel, 0, Math.Max(0, denomUnreach),
+                cls.WeightsAvailable ? "權重" : "family（無權重類別等階估計值）",
+                pool.Count, excluded, cls.WeightsAvailable, unreachDetail, unreachMt, true);
+        }
+
         bool weighted = cls.WeightsAvailable;
         double numerator, denominator;
         double? bestTierProb = null;
         string unit;
+        bool usedTierRatioEstimate = false;
         if (weighted)
         {
             denominator = pool.Sum(x => x.Tiers.Where(t => t.Weight > 1).Sum(t => t.Weight));
-            numerator = targetBlocked ? 0
-                : targetTiers.Where(t => t.Weight > 1).Sum(t => t.Weight);
-            // v1.13 (0009 L5): 部分有權重類別入面有個別 family 喺 poe2db 缺權重（weight==1 標記，
-            // 例 rings/amulets 施法速度、gloves 暴擊率）；以前 numerator=0 會誤報 0%（1000 次崇高），
-            // 改回退去等機率 family 估計並註明。
-            if (!targetBlocked && numerator <= 0 && targetTiers.Count > 0 && pool.Count > 0)
+            bool targetHasWeight = targetAllTiers.Any(t => t.Weight > 1);
+            if (targetBlocked)
             {
+                numerator = 0;
+                unit = "權重";
+            }
+            else if (!targetHasWeight && pool.Count > 0)
+            {
+                // v1.13 (0009 L5) + v2.0 tier ratio: individual family missing poe2db weight.
                 weighted = false;
-                unit = "family（呢條詞缺權重，改等機率估計）";
+                usedTierRatioEstimate = maxTier is not null;
+                unit = usedTierRatioEstimate
+                    ? "family（呢條詞缺權重，改等階估計值）"
+                    : "family（呢條詞缺權重，改等機率估計）";
                 denominator = pool.Count;
-                numerator = 1;
+                numerator = maxTier is not null ? (double)wantedTiers.Count / targetAllTiers.Count : 1.0;
             }
             else
             {
+                numerator = wantedTiers.Where(t => t.Weight > 1).Sum(t => t.Weight);
                 unit = "權重";
-                if (denominator > 0 && !targetBlocked && targetTiers[0].Weight > 1)
-                    bestTierProb = targetTiers[0].Weight / denominator * 100.0;
+                if (!targetBlocked && numerator <= 0 && wantedTiers.Count > 0 && pool.Count > 0)
+                {
+                    weighted = false;
+                    usedTierRatioEstimate = maxTier is not null;
+                    unit = "family（要求 Tier 缺權重，改等階估計值）";
+                    denominator = pool.Count;
+                    numerator = (double)wantedTiers.Count / targetAllTiers.Count;
+                }
+                else if (denominator > 0 && targetAllTiers[0].Weight > 1)
+                {
+                    bestTierProb = targetAllTiers[0].Weight / denominator * 100.0;
+                }
             }
         }
         else
         {
-            unit = "family（等權重假設）";
             denominator = pool.Count;
-            numerator = targetBlocked ? 0 : 1;
+            if (maxTier is not null)
+            {
+                usedTierRatioEstimate = true;
+                unit = "family（無權重類別等階估計值）";
+                numerator = targetBlocked ? 0 : (double)wantedTiers.Count / targetAllTiers.Count;
+            }
+            else
+            {
+                unit = "family（等權重假設）";
+                numerator = targetBlocked ? 0 : 1;
+            }
         }
         if (denominator <= 0) return null;
         double prob = numerator / denominator * 100.0;
-        string bestLabel = $"T{targetTiers[0].Tier}（ilvl {targetTiers[0].Ilvl}+）";
+        string tierFilterNote = maxTier is not null
+            ? $"；要求 {tierReqText}（可出 {wantedTiers.Count}/{targetAllTiers.Count} 階）"
+            : "";
         string detail =
             $"池計算：{cls.NameTw} ilvl {ilvl}，{sideNote}；" +
             $"池入面 {pool.Count} 個 family" +
             (excluded.Count > 0 ? $"，已排除已有詞綴 {excluded.Count} 個 family（{string.Join("、", excluded)}，同 group 唔會重覆出）" : "，未有已有詞綴要排除") +
             (minModLevel > 0 ? $"；最低詞綴等級 {minModLevel} 過濾低階 Tier" : "") +
-            $"。公式：目標{unit} {numerator:0.#} ÷ 池總{unit} {denominator:0.#} = {prob:0.##}%" +
+            tierFilterNote +
+            $"。公式：目標{unit} {numerator:0.###} ÷ 池總{unit} {denominator:0.#} = {prob:0.##}%" +
             (weighted
                 ? (bestTierProb is { } btp
                     ? $"（poe2db 權重）；其中最高 {bestLabel} 佔 {btp:0.##}%"
                     : $"（poe2db 權重；最高 {bestLabel} 權重缺資料）")
-                : $"（poe2db 冇呢條詞／呢類權重，假設每個 family 等機率，係估計值；family 內 Tier 分佈未知，最高 {bestLabel} 機率分唔到）") +
+                : (usedTierRatioEstimate
+                    ? $"（無權重類別等階估計值：按可出階數比例 {wantedTiers.Count}/{targetAllTiers.Count} 估算，唔係官方權重）"
+                    : $"（poe2db 冇呢條詞／呢類權重，假設每個 family 等機率，係估計值；family 內 Tier 分佈未知，最高 {bestLabel} 機率分唔到）")) +
             (targetBlocked ? "。⚠ 目標 family 已經喺件裝上面，唔會再出，成功率 0%" : "") + "。";
         return new PoolCalc(prob, bestTierProb, bestLabel, numerator, denominator, unit,
-            pool.Count, excluded, weighted, detail);
+            pool.Count, excluded, weighted, detail, maxTier, maxTier is not null);
     }
 
     /// <summary>v1.12 (P1-B): 記錄如果鎖 ilvl≤64 會失去嘅高 Tier（ilvl 65–82）。</summary>
@@ -518,7 +588,15 @@ internal static class AffixDb
         {
             string rbPrice = prices.ForgemarkRawBloodstone > 0
                 ? $"（現價約 {prices.ForgemarkRawBloodstone:0.#}c）" : "";
-            return $"✓ 珠寶（ilvl {ilvl}）：重鑄專用 Raw Bloodstone{rbPrice}（任何 ilvl 適用，冇 Greater/Perfect 檔次跳升）；褻瀆用 Preserved Cranium（無上限）。";
+            string lowIlvlNote = "";
+            if (Classes.TryGetValue(classKey, out var jcls))
+            {
+                int lostTiers = jcls.Families.Sum(f => f.Tiers.Count(t => t.Ilvl > ilvl));
+                int lostFams = jcls.Families.Count(f => f.Tiers.Any(t => t.Ilvl > ilvl));
+                if (lostTiers > 0)
+                    lowIlvlNote = $"｜⚠ 低 ilvl 提醒：底材 ilvl {ilvl} 偏低，有 {lostFams} 個 family 共 {lostTiers} 條更高 Tier（ilvl > {ilvl}）暫時滾唔到。";
+            }
+            return $"✓ 珠寶（ilvl {ilvl}）：重鑄專用 Raw Bloodstone{rbPrice}（任何 ilvl 適用，冇 Greater/Perfect 檔次跳升）；褻瀆用 Preserved Cranium（無上限）。{lowIlvlNote}";
         }
         if (ilvl <= 64)
             return $"✓ ilvl {ilvl} ≤ 64：可用平檔重鑄（Crimson Iron／Scarlet Hide／Vermilion Gold）同破碎骨 Gnawed（Max ilvl 64），但 ilvl 65–82 高 Tier 詞綴滾唔到。";

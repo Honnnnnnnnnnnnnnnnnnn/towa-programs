@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self';" />
+  <title>PoE2 做裝顧問 v2.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 L28 16 L16 30 L4 16 Z' fill='%231b150c' stroke='%23e3be62' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23e3be62'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div class="app" id="app">
+
+    <!-- TOP COMMAND BAR -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-crest" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M16 2 L28 16 L16 30 L4 16 Z" stroke="#e3be62" stroke-width="1.6" fill="#1b150c" />
+          <path d="M16 7 L23 16 L16 25 L9 16 Z" stroke="#9e7d34" stroke-width="1" fill="#2b2010" />
+          <circle cx="16" cy="16" r="2.8" fill="#e3be62" />
+        </svg>
+        <span class="brand-title">PoE2 做裝顧問</span>
+        <span class="ver-tag" id="ver-tag">v2.0.0</span>
+        <button type="button" class="league-chip" id="btn-settings" title="設定聯盟與成品搜尋底材">
+          <span class="chip-k">聯盟</span>
+          <strong id="lbl-league">Conquerors of Wraeclast</strong>
+          <span class="chip-sep" id="lbl-base-sep" hidden>·</span>
+          <span class="chip-base" id="lbl-base" hidden></span>
+          <span class="chip-edit" aria-hidden="true">✎</span>
+        </button>
+      </div>
+
+      <div class="mode-switch" role="group" aria-label="路線推薦模式">
+        <button type="button" class="mode-btn active" id="btn-mode-max" data-mode="MaxChance">★ 最大機率優先</button>
+        <button type="button" class="mode-btn" id="btn-mode-cost" data-mode="CostFirst">成本優先</button>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" class="btn btn-primary" id="btn-paste-modal">貼上裝備</button>
+        <button type="button" class="btn" id="btn-fetch-prices">
+          <span>自動查價</span>
+          <span class="sub tabular" id="lbl-price-time"></span>
+        </button>
+        <button type="button" class="btn" id="btn-check-finished">
+          <span class="spinner" id="trade-spinner" hidden aria-hidden="true"></span>
+          <span>查成品對比</span>
+        </button>
+        <button type="button" class="btn" id="btn-drawer" aria-expanded="false" aria-controls="price-drawer">
+          <span>材料價格</span>
+          <span class="count-badge tabular" id="lbl-price-count">47</span>
+        </button>
+        <button type="button" class="btn" id="btn-clip-watch" aria-pressed="false" title="切換背景剪貼簿自動偵測">
+          <span class="dot-status" id="dot-clip-watch"></span>
+          <span>剪貼簿偵測</span>
+        </button>
+        <button type="button" class="btn" id="btn-update" title="檢查程式更新">
+          <span class="update-dot" id="update-dot" hidden></span>
+          <span id="lbl-update">更新</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- CLIPBOARD AUTO-DETECT STRIP -->
+    <div class="clip-strip" id="clip-strip" hidden role="region" aria-label="剪貼簿偵測提示">
+      <div class="clip-left">
+        <span class="clip-pill">剪貼簿偵測</span>
+        <span>偵測到新複製裝備：<span class="clip-item" id="clip-item-name"></span></span>
+        <span class="clip-meta" id="clip-item-meta"></span>
+      </div>
+      <div class="clip-right">
+        <button type="button" class="clip-btn" id="btn-clip-sync">同步此裝</button>
+        <button type="button" class="clip-btn ghost" id="btn-clip-parse">解析為新裝</button>
+        <button type="button" class="clip-btn ghost" id="btn-clip-dismiss">忽略</button>
+      </div>
+    </div>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="workspace">
+
+      <!-- LEFT COLUMN: SIMULATED POE2 ITEM + TARGET PICKER -->
+      <aside class="left-col">
+        <section class="poe-item rarity-normal" id="item-card-section" aria-label="裝備預覽與編輯">
+          <span class="corner tl" aria-hidden="true"></span>
+          <span class="corner tr" aria-hidden="true"></span>
+          <span class="corner bl" aria-hidden="true"></span>
+          <span class="corner br" aria-hidden="true"></span>
+          <div id="item-card-content"></div>
+
+          <div class="item-actions">
+            <div class="item-actions-left">
+              <button type="button" class="mini-btn" id="btn-undo" disabled title="復原上一步">↶ 復原</button>
+              <button type="button" class="mini-btn" id="btn-reset" title="重置進度（保留目標詞綴）">↺ 重置</button>
+              <button type="button" class="mini-btn" id="btn-sync-modal" title="貼上 Ctrl+Alt+C 複製文字以同步實作後裝備">Ctrl+Alt+C 同步</button>
+            </div>
+            <button type="button" class="mini-btn" id="btn-manual-toggle" aria-expanded="false" aria-controls="manual-panel">⚙ 手動微調 ▾</button>
+          </div>
+
+          <!-- COLLAPSIBLE MANUAL STATE TWEAK -->
+          <div class="manual-panel" id="manual-panel" hidden>
+            <div class="manual-grid">
+              <label class="field">
+                <span>稀有度</span>
+                <select id="man-rarity">
+                  <option value="Normal">白裝 Normal</option>
+                  <option value="Magic">魔法 Magic</option>
+                  <option value="Rare">稀有 Rare</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>ilvl</span>
+                <input type="number" id="man-ilvl" min="1" max="100" placeholder="未設定" />
+              </label>
+              <label class="field">
+                <span>類別 key</span>
+                <input type="text" id="man-classkey" placeholder="如 two_hand_swords" />
+              </label>
+              <label class="field">
+                <span>前綴空位</span>
+                <input type="number" id="man-open-p" min="0" max="3" value="0" />
+              </label>
+              <label class="field">
+                <span>後綴空位</span>
+                <input type="number" id="man-open-s" min="0" max="3" value="0" />
+              </label>
+              <label class="field">
+                <span>總詞數</span>
+                <input type="number" id="man-total" min="0" max="6" value="0" />
+              </label>
+            </div>
+            <div class="manual-foot">
+              <span class="manual-hint">適合未貼裝時從無到有規劃；進行中需先重置。</span>
+              <button type="button" class="mini-btn accent" id="btn-manual-apply">套用狀態</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TARGET AFFIX & TIER PICKER -->
+        <section class="target-panel" aria-label="目標詞綴與 Tier 選擇">
+          <div class="panel-head">
+            <span class="panel-title">目標詞綴與 Tier</span>
+            <span class="panel-sub tabular" id="lbl-target-summary">已選 0 · 達標 0/0</span>
+          </div>
+          <div class="search-bar">
+            <input type="search" class="search-input" id="affix-search" placeholder="搜尋詞綴（例：攻速、物傷、火抗、生命…）" aria-label="搜尋目標詞綴" />
+          </div>
+          <div class="filter-bar" role="tablist" aria-label="詞綴篩選">
+            <button type="button" class="filter-chip on" data-filter="all" id="flt-all">全部</button>
+            <button type="button" class="filter-chip" data-filter="selected" id="flt-selected">已選</button>
+            <button type="button" class="filter-chip" data-filter="Prefix" id="flt-prefix">前綴</button>
+            <button type="button" class="filter-chip" data-filter="Suffix" id="flt-suffix">後綴</button>
+          </div>
+          <div class="selected-chips" id="selected-chips" hidden aria-label="已選目標晶片列"></div>
+          <div class="target-list tabular" id="target-list"></div>
+          <div class="tier-note-bar">
+            <span>預設「任何 Tier」；超出 ilvl 嘅高 Tier 標灰停用</span>
+            <span id="lbl-pool-mode" class="pool-badge">載入中</span>
+          </div>
+        </section>
+      </aside>
+
+      <!-- RIGHT MAIN COLUMN -->
+      <section class="right-col">
+        <div class="tabs-bar">
+          <div class="tabs" role="tablist" aria-label="分析視圖">
+            <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="roadmap" id="tab-btn-roadmap">路線圖</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="trade" id="tab-btn-trade">
+              <span>成品比價</span>
+              <span class="pill tabular" id="tab-pill-trade" hidden></span>
+            </button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="simulation" id="tab-btn-simulation">
+              <span>成本模擬</span>
+              <span class="pill tabular" id="tab-pill-sim" hidden></span>
+            </button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="report" id="tab-btn-report">文字詳報</button>
+          </div>
+          <div class="tab-meta tabular" id="tab-meta"></div>
+        </div>
+
+        <!-- GLOBAL BANNERS (meta.banner + ilvlWarning) -->
+        <div class="banners-stack" id="banners-stack"></div>
+
+        <!-- TAB PANELS -->
+        <div class="tab-content" id="tab-panel-roadmap" role="tabpanel" aria-labelledby="tab-btn-roadmap"></div>
+        <div class="tab-content" id="tab-panel-trade" role="tabpanel" aria-labelledby="tab-btn-trade" hidden></div>
+        <div class="tab-content" id="tab-panel-simulation" role="tabpanel" aria-labelledby="tab-btn-simulation" hidden></div>
+        <div class="tab-content" id="tab-panel-report" role="tabpanel" aria-labelledby="tab-btn-report" hidden></div>
+      </section>
+    </main>
+
+    <!-- SLIDE-OUT MATERIAL PRICES DRAWER -->
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    <aside class="price-drawer" id="price-drawer" hidden aria-label="材料價格抽屜">
+      <div class="pd-head">
+        <div class="pd-head-info">
+          <div class="pd-title" id="pd-title">材料價格設定</div>
+          <div class="pd-sub tabular" id="pd-sub">載入中…</div>
+        </div>
+        <div class="pd-head-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-drawer-fetch">自動查價</button>
+          <button type="button" class="btn btn-sm" id="btn-drawer-close" aria-label="關閉材料價格抽屜">✕</button>
+        </div>
+      </div>
+      <div class="pd-rates tabular" id="pd-rates"></div>
+      <div class="pd-body tabular" id="pd-body"></div>
+      <div class="pd-foot" id="pd-foot">
+        單一參考價未計買賣差價（spread）及 Gold fee；改動數值後主畫面路線成本與停手燈號即時重算。
+      </div>
+    </aside>
+
+    <!-- STATUS BAR -->
+    <footer class="statusbar">
+      <span class="sb-status" id="sb-status">● 連線初始化中…</span>
+      <span class="sb-right tabular">
+        <span id="sb-transport">Bridge</span>
+        <span class="sb-sep">·</span>
+        <span>PoE2 圖示版權屬 Grinding Gear Games · 完全離線內嵌</span>
+      </span>
+    </footer>
+  </div>
+
+  <!-- FLOATING QUICK-ACTION MENU FOR EXISTING MODS -->
+  <div class="quick-menu" id="mod-quick-menu" hidden role="menu" aria-label="詞綴快捷操作"></div>
+
+  <!-- MODAL BACKDROP & DIALOG CONTAINER -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal-dialog" id="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 class="modal-title" id="modal-title"></h2>
+        <button type="button" class="modal-close" id="btn-modal-close" aria-label="關閉視窗">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-foot"></div>
+    </div>
+  </div>
+
+  <!-- SINGLETON SMART MATERIAL HOVER TOOLTIP -->
+  <div class="material-tooltip" id="material-tooltip" hidden role="tooltip" aria-live="polite"></div>
+
+  <!-- TOAST STACK -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

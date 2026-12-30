@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.13.1",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.13.1/PoE2CraftAdvisor-Windows-x64-v1.13.1.zip",
-  "sha256": "f1f341fb6195773cb648d061609e6531420a271a828fa4dde2f29360f0dcf3b8",
-  "notes": "v1.13.1（任務 0009 覆核修正 L11）：Nene 覆核指正並經 AG 雙重核實 poe.ninja＋poe2db——稀有珠寶專用 Forgemark 材料為 Raw Bloodstone（任何 ilvl 適用、無 Greater/Perfect 檔、結果變 Fractured 鎖死）。移除 v1.13.0 對珠寶 Forgemark 嘅全面排除，新增 Raw Bloodstone 路線、接入 poe.ninja raw-bloodstone 即時價格並修正珠寶 ilvl>64 警告。",
+  "version": "2.0.0",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v2.0.0/PoE2CraftAdvisor-Windows-x64-v2.0.0.zip",
+  "sha256": "",
+  "notes": "v2.0.0 重大重構：1) 全面升級為 WebView2 深色 PoE2 工作台介面（純記憶體離線資源路由、支援 56 個真遊戲圖示與 47 格獨立價格輸入）；2) 新增 Tier-aware 機率引擎（支援指定 T1/T2+ 門檻、超出 ilvl 回傳誠實 0%、無權重類別等階估計、弱階目標詞可由 Forgemark/混沌石替換重鑄、Essence 固定階誠實標示）；3) Round 2 A1 排名邏輯（最大機率模式推真正最高成功率並附超標警告與平價替代，成本優先排除太貴）；4) 互動模擬裝備圖（支援原地修改/移除/切換破裂鎖定/重鑄替換/完整 Undo 與 Reset）；5) 動態路線規劃引擎與同步蒙地卡羅模擬（支援逐步手動切換路線）。",
   "date": "2026-12-30"
 }
