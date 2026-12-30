@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "2.0.1",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v2.0.1/PoE2CraftAdvisor-Windows-x64-v2.0.1.zip",
-  "sha256": "",
+  "sha256": "00d08df0619e50cabcecad1b9d775fa0aa23b85119a3b6de87d1107a33304fc5",
   "notes": "v2.0.1 修正版：1) 修復 Windows 4K／遊戲背景下拖拉及調整視窗大小導致 WebView2 畫面全黑（預設改用純 2D 軟體合成 --disable-gpu --disable-gpu-compositing 避開 DirectComposition／GPU 爭搶，保留 --gpu 參數切換回硬體加速；對齊 PerMonitorV2 DPI 設定與 AutoScaleMode.None；補齊 ResizeEnd／DpiChanged／WM_DISPLAYCHANGE／最小化還原重繪與邊界同步；新增 WebView2 ProcessFailed 記錄至 %LOCALAPPDATA%\\PoE2CraftAdvisor\\crash.log 及有限次自動復原並保留做裝進度）；2) 併入任務 0010 覆核跟進（明文排除珠寶／Waystone／Tablet 使用 Greater/Perfect 崇高石、清理 .csproj 空 glob）。",
   "date": "2026-12-30"
 }
