@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.12.1",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.12.1/PoE2CraftAdvisor-Windows-x64-v1.12.1.zip",
-  "sha256": "d808c8ebda314580d1103ec2cc86251c5fc286a8697d750e48b8bf670c59dd4c",
-  "notes": "v1.12.1（任務 0005 bugfix）：修實作進度入詞兩大問題——(1) 下拉揀詞＋填數值／只填數值唔再掉走詞名變「[前綴] 150」，合併顯示詞名＋數值；(2) 修繁中 %物理傷害（%IPD，「增加(170—179)%物理傷害」等）別名與 family 自動反推，三種入詞方式（繁中打字／下拉揀詞／只打數值）目標進度全部正確判定為已達成。",
-  "date": "2026-12-29"
+  "version": "1.13.0",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.13.0/PoE2CraftAdvisor-Windows-x64-v1.13.0.zip",
+  "sha256": "",
+  "notes": "v1.13.0（任務 0009 全面程式碼與邏輯檢核重整）：(1) 修 Normal/Magic 升 Rare 後漏擴展空位導致誤出無效石騰位步，並同步 SimulateCost；(2) 修繁中白裝「普通」正規化、複合詞合併、繁中力量詞誤污染需求、繁中武器屬性漏濾；(3) 修褻瀆詞納入 SessionMod 與詞綴池排除（解決 MaxPrefix 漏計同 Fracturing 雙扣）；(4) 修有權重類別中個別缺權重詞綴（施法速度/手套暴擊）誤報 0% 變 1000 次崇高；(5) 修路線排名將三合一毀裝納入最抵基準導致保留現裝全標太貴，並排除珠寶 Forgemark；(6) 修 Undo/Reset 漏還原 ClassKey/ilvl/褻瀆/破裂、珠寶升稀有上限 2/2、重複 ninjaId 崩潰；(7) 修 WinForms 字體/ToolTip/流程圖控件 GDI handle 洩漏與查材料價後即時重繪。",
+  "date": "2026-12-30"
 }

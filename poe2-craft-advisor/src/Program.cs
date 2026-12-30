@@ -89,12 +89,17 @@ internal static class Theme
     public static readonly Color SuccessBg = Color.FromArgb(0x17, 0x30, 0x1F);
 
     // 字體尺度（pt，約等於 12/14/16/20px @96dpi）：Caption 9.5 / Body 11 / Subtitle 12.5 / Title 16
+    // v1.13 (0009 U1): static readonly 快取字體，唔再每次取用都 new Font 漏 GDI handle
     public const string FontName = "Microsoft JhengHei UI"; // 繁中 fallback（Segoe UI 無繁中字形）
-    public static Font Title => new(FontName, 16f, FontStyle.Bold);
-    public static Font Subtitle => new(FontName, 12.5f, FontStyle.Bold);
-    public static Font Body => new(FontName, 11f);
-    public static Font BodyBold => new(FontName, 11f, FontStyle.Bold);
-    public static Font Caption => new(FontName, 9.5f);
+    public static readonly Font Title = new(FontName, 16f, FontStyle.Bold);
+    public static readonly Font Subtitle = new(FontName, 12.5f, FontStyle.Bold);
+    public static readonly Font Body = new(FontName, 11f);
+    public static readonly Font BodyBold = new(FontName, 11f, FontStyle.Bold);
+    public static readonly Font Caption = new(FontName, 9.5f);
+    public static readonly Font ArrowFont = new(FontName, 14f, FontStyle.Bold);
+    public static readonly Font BranchArrowFont = new(FontName, 11f, FontStyle.Bold);
+    public static readonly Font GlyphFont = new(FontName, 16f, FontStyle.Bold);
+    public static readonly Font HeroPctFont = new(FontName, 22f, FontStyle.Bold);
 }
 
 /// <summary>金邊卡片：銅金邊框 + 頂部金線，PoE 物品框感覺。邊框寬按 DPI 縮放。</summary>
@@ -143,6 +148,7 @@ internal sealed class MainForm : Form
         Margin = new Padding(0, 4, 0, 8),
     };
     private readonly Button _updateBtn = new();
+    private readonly ToolTip _tip = new();
     // v1.9 互動逐步實作：左右共用同一個 session，永遠同步
     private CraftSession? _session;
     private bool _syncing;
@@ -170,9 +176,21 @@ internal sealed class MainForm : Form
 
     private static NumericUpDown Num(int min, int max) => new() { Minimum = min, Maximum = max };
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            ClearPlanFlowControls();
+            _tip.Dispose();
+            foreach (var img in _iconCache.Values) img?.Dispose();
+            _iconCache.Clear();
+        }
+        base.Dispose(disposing);
+    }
+
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.12.1";
+        Text = "PoE2 做裝顧問 v1.13.0";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -285,7 +303,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.12.1｜路線比較 · 每步快取停手檢查 · ilvl≤64 檔次與高 Tier 警告 · 詞綴池成功率 · 互動逐步",
+            Text = "v1.13.0｜邏輯全面檢核修復 · 路線比較 · 每步快取停手檢查 · ilvl≤64 警告 · 詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -707,7 +725,7 @@ internal sealed class MainForm : Form
         _cheapestFinishedAt = null;
         _syncing = true;
         var (maxP, maxS) = _item.SlotCaps();
-        string normRarity = _item.Rarity switch { "魔法" => "Magic", "稀有" => "Rare", var r => r };
+        string normRarity = ItemParser.NormalizeRarity(_item.Rarity);
         if (_rarity.Items.Contains(normRarity)) _rarity.SelectedItem = normRarity;
         int openP = Math.Max(0, maxP - _item.PrefixCount - _item.DesecratedPrefixCount);
         int openS = Math.Max(0, maxS - _item.SuffixCount - _item.DesecratedSuffixCount);
@@ -817,22 +835,27 @@ internal sealed class MainForm : Form
     private CraftSession SessionFromManual()
     {
         string rarity = _rarity.SelectedItem?.ToString() ?? "Rare";
-        int cap = rarity switch { "Magic" => 1, "Rare" => 3, _ => 0 };
+        string classKey = _item is not null ? (AffixDb.ClassKeyFor(_item) ?? "") : "";
+        int cap = rarity switch
+        {
+            "Magic" => 1,
+            "Rare" => classKey.StartsWith("jewel") ? 2 : 3,
+            _ => 0,
+        };
         int presentP = Math.Clamp(cap - (int)_openP.Value, 0, cap);
         int presentS = Math.Clamp(cap - (int)_openS.Value, 0, cap);
         var mods = new List<SessionMod>();
         for (int i = 0; i < presentP; i++) mods.Add(new SessionMod("Prefix", "（已有前綴，未填內容）"));
         for (int i = 0; i < presentS; i++) mods.Add(new SessionMod("Suffix", "（已有後綴，未填內容）"));
         return new CraftSession(rarity, (int)_openP.Value, (int)_openS.Value, mods,
-            SelectedTargets(), _item?.Corrupted ?? false);
+            SelectedTargets(), _item?.Corrupted ?? false, classKey, _item?.ItemLevel);
     }
 
     private void OnManualStateChanged()
     {
         if (!_ready || _syncing) return;
         if (_session is not null && _session.Log.Count > 0) return; // 實作中以 session 為準
-        _session = _item is not null && _item.HasSideInfo
-            ? CraftSession.FromItem(_item, SelectedTargets()) : SessionFromManual();
+        _session = SessionFromManual();
         RefreshProgressUI();
         ShowPlan();
     }
@@ -897,10 +920,10 @@ internal sealed class MainForm : Form
         var selected = _actualAffix.SelectedItem as ActualOption;
         _actualAffix.Items.Clear();
         var options = new List<ActualOption>();
-        string? key = _item is not null ? AffixDb.ClassKeyFor(_item) : null;
-        if (key is not null && _item?.ItemLevel is { } ilvl)
+        string key = session.ClassKey;
+        if (key.Length > 0 && session.ItemLevel is { } ilvl)
         {
-            var presentFamilies = session.PresentMods.Select(m => m.Family).Where(f => f.Length > 0).ToHashSet();
+            var presentFamilies = session.PresentFamilies().ToHashSet();
             foreach (var o in AffixDb.OptionsFor(key, ilvl, null))
             {
                 if (presentFamilies.Contains(o.Family.Family)) continue;
@@ -986,6 +1009,11 @@ internal sealed class MainForm : Form
         var session = EnsureSession();
         string? error = session.ApplyParsedItem(parsed);
         if (error is not null) { SetStatus(error, warn: true); ShowBanner("⚠ " + error, isError: true); return; }
+        if (_item is not null && (_item.Base != parsed.Base || _item.ItemClass != parsed.ItemClass))
+        {
+            _cheapestFinished = null;
+            _cheapestFinishedAt = null;
+        }
         _item = parsed;
         SyncManualFromSession();
         RefreshProgressUI();
@@ -1256,6 +1284,7 @@ internal sealed class MainForm : Form
             if (_prices.TryGetValue("divineInChaos", out var d)) d.Text = r.DivineInChaos.ToString("0.##");
             if (_prices.TryGetValue("exaltedInChaos", out var e)) e.Text = r.ExaltedInChaos.ToString("0.####");
             _priceSource.Text = $"材料價：自動查於 {r.FetchedAt:HH:mm}，chaos 等值。{MaterialPrices.PriceSourceNote}";
+            if (_ready) { RefreshProgressUI(); ShowPlan(); }
             SetStatus($"材料價已自動填入（{r.ChaosByMaterial.Count} 種，含 Forgemarks/Bone 各階，{r.FetchedAt:HH:mm} 查）。");
         }
         finally { btn.Enabled = true; btn.Text = old; }
@@ -1263,6 +1292,23 @@ internal sealed class MainForm : Form
 
     // ---------- 計劃流程圖：遊戲圖示卡 + 箭嘴 ----------
     private readonly Dictionary<string, Image?> _iconCache = new();
+
+    /// <summary>v1.13 (0009 U1): 釋放舊流程圖控件（先解除共享圖示引用避免誤 dispose 快取圖）。</summary>
+    private void ClearPlanFlowControls()
+    {
+        static void DetachImages(Control root)
+        {
+            if (root is PictureBox pb) pb.Image = null;
+            foreach (Control child in root.Controls) DetachImages(child);
+        }
+        var old = _planFlow.Controls.Cast<Control>().ToList();
+        _planFlow.Controls.Clear();
+        foreach (var c in old)
+        {
+            DetachImages(c);
+            c.Dispose();
+        }
+    }
 
     /// <summary>載入嵌入嘅遊戲圖示（離線）；冇就 null，UI 用文字後備。</summary>
     private Image? LoadIcon(string materialId)
@@ -1295,7 +1341,7 @@ internal sealed class MainForm : Form
     private void RenderPlanFlow(PlanResult plan)
     {
         _planFlow.SuspendLayout();
-        _planFlow.Controls.Clear();
+        ClearPlanFlowControls();
         float scale = DeviceDpi / 96f;
         int iconSize = (int)(56 * scale);
         int smallIcon = (int)(30 * scale);
@@ -1328,7 +1374,7 @@ internal sealed class MainForm : Form
                 _planFlow.Controls.Add(doneCard);
                 _planFlow.Controls.Add(new Label
                 {
-                    Text = "→", Font = new Font(Theme.FontName, 14f, FontStyle.Bold),
+                    Text = "→", Font = Theme.ArrowFont,
                     ForeColor = Theme.Success, AutoSize = true, Margin = new Padding(2, 40, 2, 0),
                 });
             }
@@ -1409,7 +1455,7 @@ internal sealed class MainForm : Form
             if (n > 1)
                 _planFlow.Controls.Add(new Label
                 {
-                    Text = "✓\n→\n成功", Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
+                    Text = "✓\n→\n成功", Font = Theme.BranchArrowFont,
                     ForeColor = Theme.Success, AutoSize = true, TextAlign = ContentAlignment.MiddleCenter,
                     Margin = new Padding(2, 56, 2, 0),
                 });
@@ -1486,7 +1532,6 @@ internal sealed class MainForm : Form
                     Text = "相關：", Font = Theme.Caption, ForeColor = Theme.TextSecondary,
                     AutoSize = true, Margin = new Padding(0, 6, 2, 0),
                 });
-                var tip = new ToolTip();
                 foreach (var rel in info.Related.Take(6))
                 {
                     if (LoadIcon(rel) is { } relImg)
@@ -1496,7 +1541,7 @@ internal sealed class MainForm : Form
                             Image = relImg, SizeMode = PictureBoxSizeMode.Zoom,
                             Width = smallIcon, Height = smallIcon, Margin = new Padding(1),
                         };
-                        tip.SetToolTip(pb, MaterialCatalog.Label(rel));
+                        _tip.SetToolTip(pb, MaterialCatalog.Label(rel));
                         relRow.Controls.Add(pb);
                     }
                     else
@@ -1544,7 +1589,7 @@ internal sealed class MainForm : Form
                 unit.Controls.Add(new Label
                 {
                     Text = step.FailProbPct is { } fp ? $"✗ 失敗 {Planner.FormatPct(fp)}\n↓" : "✗ 出唔到想要\n↓",
-                    Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
+                    Font = Theme.BranchArrowFont,
                     ForeColor = Theme.Error, AutoSize = true,
                     TextAlign = ContentAlignment.MiddleCenter,
                     Margin = new Padding(0, 4, 0, 4), Dock = DockStyle.Fill,
@@ -1559,7 +1604,7 @@ internal sealed class MainForm : Form
         {
             _planFlow.Controls.Add(new Label
             {
-                Text = "✓\n→\n完成", Font = new Font(Theme.FontName, 11f, FontStyle.Bold),
+                Text = "✓\n→\n完成", Font = Theme.BranchArrowFont,
                 ForeColor = Theme.Success, AutoSize = true, TextAlign = ContentAlignment.MiddleCenter,
                 Margin = new Padding(2, 56, 2, 0),
             });
@@ -1578,7 +1623,7 @@ internal sealed class MainForm : Form
             });
             endLayout.Controls.Add(new Label
             {
-                Text = Planner.FormatPct(overall), Font = new Font(Theme.FontName, 22f, FontStyle.Bold),
+                Text = Planner.FormatPct(overall), Font = Theme.HeroPctFont,
                 ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 4),
             });
             endLayout.Controls.Add(new Label
@@ -1613,7 +1658,6 @@ internal sealed class MainForm : Form
 
         // 圖示列：材料真圖示（hover 睇名）；冇材料就字牌（賣/停）
         var iconRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
-        var tip = new ToolTip();
         foreach (var mid in fo.MaterialIds)
         {
             if (LoadIcon(mid) is { } img)
@@ -1623,7 +1667,7 @@ internal sealed class MainForm : Form
                     Image = img, SizeMode = PictureBoxSizeMode.Zoom,
                     Width = failIcon, Height = failIcon, Margin = new Padding(0, 0, 4, 0),
                 };
-                tip.SetToolTip(pb, MaterialCatalog.Label(mid));
+                _tip.SetToolTip(pb, MaterialCatalog.Label(mid));
                 iconRow.Controls.Add(pb);
             }
             else
@@ -1636,7 +1680,7 @@ internal sealed class MainForm : Form
         if (fo.MaterialIds.Length == 0 && fo.Glyph.Length > 0)
             iconRow.Controls.Add(new Label
             {
-                Text = fo.Glyph, Font = new Font(Theme.FontName, 16f, FontStyle.Bold),
+                Text = fo.Glyph, Font = Theme.GlyphFont,
                 ForeColor = color, AutoSize = true,
                 BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(8, 2, 8, 2),
                 Margin = new Padding(0, 0, 4, 0),

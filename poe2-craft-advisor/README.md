@@ -1,7 +1,23 @@
-# PoE2 做裝顧問 v1.12.1 使用說明
+# PoE2 做裝顧問 v1.13.0 使用說明
 
 跟 PSYPOE 條片嘅概念（做裝模擬、詞綴概率、成本與市集比價）做嘅原創程式。
 註：PSYPOE 本身公開資料未能核實（官網/repo/授權都搵唔到），所以呢個係按功能概念原創實現，冇抄任何代碼。
+
+## v1.13.0 全面檢核重整（2026-12-30，任務 0009：全線程式碼與做裝邏輯審查修復）
+- **規劃與模擬邏輯（Planner / SimulateCost）**：
+  - 修復白裝／2 詞藍裝升稀有（Regal）後未擴展稀有空位（3/3，珠寶 2/2）導致誤出無效石騰位步嘅 bug；`SimulateCost` 同步一致。
+  - 修復繁中白裝「普通」未正規化為 `Normal`、滿位但 `TotalMods=0` 時無效石成功率變 `0%`、可選褻瀆步成本固定用防具肋骨（改按部位用顎骨／鎖骨／頭骨／肋骨）。
+- **詞綴池與解析（ItemParser / AffixDb）**：
+  - 修復有權重類別中個別缺權重 family（例戒指／項鍊施法速度、手套暴擊率，`weight==1` 標記）誤報 `0%`（變 1000 次崇高）嘅 bug，改回退等機率估計並註明。
+  - 修復雙行複合詞被拆成兩條詞、繁中 `+力量` 詞覆蓋需求屬性導致裝甲類別錯配、繁中武器屬性漏濾、提醒文字被當詞綴、普通複製 `(implicit)`/`(fractured)` 未辨識。
+  - 補齊 `精魂`、`全元素抗性`、`偷取生命`、`施法速度` 別名，並避免複合護甲＋生命誤命中純最大生命。
+- **實作進度與路線比較（Session / Routes / Trade）**：
+  - 已揭露嘅褻瀆前綴／後綴納入 `SessionMod` 與 `FamiliesOnItem`，解決 `MaxPrefix`/`TotalMods` 漏計同 `Fracturing` 可破裂詞數雙扣問題。
+  - `Undo`/`Reset` 快照補齊 `ClassKey`/`ItemLevel`/`DesecratedCount`/`HasFractured`/`HasEssenceMod`；珠寶藍升黃上限修正為 2/2。
+  - `RoutePlanner.Rank` 排除毀裝三合一（`IsRestart`）唔作最抵基準（避免平底材令保留現裝路線全標太貴），並對珠寶排除唔適用嘅 Forgemark 路線。
+  - `TradeChecker` 改用 `JsonSerializer.Serialize` 安全跳脫查詢字串；`MaterialPrices` 共用靜態 `HttpClient` 並容忍跨分類重覆 `ninjaId`。
+- **WinForms 介面穩定性（Program）**：
+  - 修復 `Theme` 每次取字體 `new Font`、每次重繪 `RenderPlanFlow` 洩漏控件與 `ToolTip` 嘅 GDI handle 洩漏問題；自動查材料價後即時重繪計劃與路線；手動改空位保留已解析裝備類別／ilvl；下拉選單改用 `session.PresentFamilies()` 排除已有詞。
 
 ## v1.12.1 修復（2026-12-29，任務 0005：Lam 報實作進度 %IPD 唔顯示已達成＋已有詞綴只剩數字）
 - **已有詞綴保留詞名＋數值**：抽出 `CraftSession.ResolveActualInput`；下拉揀詞再打數值（例 `150`、`20`）唔再掉走下拉詞名變成「`[前綴] 150`」，改為合併詞名＋數值（例「`[前綴] 增加150%物理傷害`」）；只打數值冇揀下拉時亦自動承接同邊當前目標詞名。

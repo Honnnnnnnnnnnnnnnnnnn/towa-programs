@@ -8,9 +8,9 @@ namespace PoE2CraftAdvisor;
 // 改目標詞綴同樣即時重算（SyncTargets 保留已達成判定）。
 
 /// <summary>裝備上現有嘅一條詞綴（實作進度用）。</summary>
-internal sealed record SessionMod(string Side, string Text, int? Tier = null, string Family = "")
+internal sealed record SessionMod(string Side, string Text, int? Tier = null, string Family = "", bool IsDesecrated = false)
 {
-    public string Display => $"[{(Side == "Prefix" ? "前綴" : "後綴")}{(Tier is null ? "" : $" T{Tier}")}] {Text}";
+    public string Display => $"[{(IsDesecrated ? "褻瀆" : "")}{(Side == "Prefix" ? "前綴" : "後綴")}{(Tier is null ? "" : $" T{Tier}")}] {Text}";
 }
 
 /// <summary>一個目標詞綴同佢嘅達成狀態。</summary>
@@ -47,7 +47,9 @@ internal sealed class CraftSession
     private readonly Stack<Snapshot> _history = new();
     private Snapshot _initial;
 
+    // v1.13 (0009 L8): Snapshot preserves ClassKey/ItemLevel/Desecrated/Fractured/Essence for Undo & Reset.
     private sealed record Snapshot(string Rarity, int OpenP, int OpenS, bool Corrupted,
+        string ClassKey, int? ItemLevel, int DesecratedCount, bool HasFractured, bool HasEssenceMod,
         List<SessionMod> Mods, List<SessionTarget> Targets, List<SessionLogEntry> Log);
 
     public int TotalMods => PresentMods.Count;
@@ -62,13 +64,17 @@ internal sealed class CraftSession
     public CraftSession(string rarity, int openPrefix, int openSuffix,
         IEnumerable<SessionMod>? presentMods = null,
         IEnumerable<(CraftTarget mod, double probPct)>? targets = null,
-        bool corrupted = false, string classKey = "", int? itemLevel = null)
+        bool corrupted = false, string classKey = "", int? itemLevel = null,
+        int desecratedCount = 0, bool hasFractured = false, bool hasEssenceMod = false)
     {
         ClassKey = classKey; ItemLevel = itemLevel;
-        Rarity = rarity;
+        Rarity = ItemParser.NormalizeRarity(rarity);
         OpenPrefix = Math.Max(0, openPrefix);
         OpenSuffix = Math.Max(0, openSuffix);
         Corrupted = corrupted;
+        DesecratedCount = desecratedCount;
+        HasFractured = hasFractured;
+        HasEssenceMod = hasEssenceMod;
         PresentMods = presentMods?.ToList() ?? new();
         Targets = targets?.Select(t => new SessionTarget(t.mod, t.probPct)).ToList() ?? new();
         MarkDoneFromPresent();
@@ -80,23 +86,32 @@ internal sealed class CraftSession
         IEnumerable<(CraftTarget mod, double probPct)>? targets = null)
     {
         var (maxP, maxS) = item.SlotCaps();
-        var mods = item.Mods
-            .Where(m => m.Kind is "Prefix" or "Suffix")
-            .Select(m => new SessionMod(m.Kind, m.Text, m.Tier)).ToList();
+        string classKey = AffixDb.ClassKeyFor(item) ?? "";
+        // v1.13 (0009 L4): 包含已揭露嘅褻瀆前綴/後綴，避免 MaxPrefix/TotalMods 漏計同 Fracturing 雙扣。
+        var mods = new List<SessionMod>();
+        foreach (var m in item.Mods)
+        {
+            if (m.Kind is "Prefix" or "Suffix")
+            {
+                string fam = AffixDb.MatchFamily(classKey, m.Kind, m.Text) ?? "";
+                mods.Add(new SessionMod(m.Kind, m.Text, m.Tier, fam, false));
+            }
+            else if (m.Kind == "Desecrated")
+            {
+                string? side = (m.Header.Contains("Prefix") || m.Header.Contains("前綴")) ? "Prefix"
+                    : (m.Header.Contains("Suffix") || m.Header.Contains("後綴")) ? "Suffix" : null;
+                if (side is not null)
+                {
+                    string fam = AffixDb.MatchFamily(classKey, side, m.Text) ?? "";
+                    mods.Add(new SessionMod(side, m.Text, m.Tier, fam, true));
+                }
+            }
+        }
         int openP = item.HasSideInfo ? Math.Max(0, maxP - item.PrefixCount - item.DesecratedPrefixCount) : 0;
         int openS = item.HasSideInfo ? Math.Max(0, maxS - item.SuffixCount - item.DesecratedSuffixCount) : 0;
-        string rarity = item.Rarity switch
-        {
-            "魔法" => "Magic", "稀有" => "Rare", "傳奇" or "獨特" => "Unique",
-            "" => "Rare", var r => r,
-        };
+        string rarity = ItemParser.NormalizeRarity(item.Rarity);
         return new CraftSession(rarity, openP, openS, mods, targets, item.Corrupted,
-            AffixDb.ClassKeyFor(item) ?? "", item.ItemLevel)
-        {
-            DesecratedCount = item.DesecratedCount,
-            HasFractured = item.HasFractured,
-            HasEssenceMod = item.HasEssenceMod,
-        };
+            classKey, item.ItemLevel, item.DesecratedCount, item.HasFractured, item.HasEssenceMod);
     }
 
     /// <summary>Families already on the item: explicit family from the dropdown,
@@ -302,9 +317,10 @@ internal sealed class CraftSession
         }
         else if (Rarity == "Magic" && TotalMods >= 2)
         {
-            // 富豪石/Essence：魔法→稀有，空位變 3/3 減現有
+            // 富豪石/Essence：魔法→稀有，空位變 3/3（珠寶 2/2）減現有
+            int rareCap = ClassKey.StartsWith("jewel") ? 2 : 3;
             newRarity = "Rare";
-            openP = 3 - countP; openS = 3 - countS;
+            openP = rareCap - countP; openS = rareCap - countS;
         }
         else
         {
@@ -397,12 +413,16 @@ internal sealed class CraftSession
     }
 
     private Snapshot TakeSnapshot() => new(Rarity, OpenPrefix, OpenSuffix, Corrupted,
+        ClassKey, ItemLevel, DesecratedCount, HasFractured, HasEssenceMod,
         PresentMods.ToList(), Targets.Select(t => t.Clone()).ToList(), Log.ToList());
 
     private void Restore(Snapshot s)
     {
         Rarity = s.Rarity; OpenPrefix = s.OpenP; OpenSuffix = s.OpenS;
-        Corrupted = s.Corrupted; PresentMods = s.Mods.ToList();
+        Corrupted = s.Corrupted;
+        ClassKey = s.ClassKey; ItemLevel = s.ItemLevel;
+        DesecratedCount = s.DesecratedCount; HasFractured = s.HasFractured; HasEssenceMod = s.HasEssenceMod;
+        PresentMods = s.Mods.ToList();
         Targets = s.Targets.Select(t => t.Clone()).ToList(); Log = s.Log.ToList();
     }
 }
