@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "2.0.0",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v2.0.0/PoE2CraftAdvisor-Windows-x64-v2.0.0.zip",
-  "sha256": "e901f336b91f12ec75acfe85e4722a85b0ec0a198092f1731677ed499de11180",
-  "notes": "v2.0.0 重大重構：1) 全面升級為 WebView2 深色 PoE2 工作台介面（純記憶體離線資源路由、支援 56 個真遊戲圖示與 47 格獨立價格輸入）；2) 新增 Tier-aware 機率引擎（支援指定 T1/T2+ 門檻、超出 ilvl 回傳誠實 0%、無權重類別等階估計、弱階目標詞可由 Forgemark/混沌石替換重鑄、Essence 固定階誠實標示）；3) Round 2 A1 排名邏輯（最大機率模式推真正最高成功率並附超標警告與平價替代，成本優先排除太貴）；4) 互動模擬裝備圖（支援原地修改/移除/切換破裂鎖定/重鑄替換/完整 Undo 與 Reset）；5) 動態路線規劃引擎與同步蒙地卡羅模擬（支援逐步手動切換路線）。",
+  "version": "2.0.1",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v2.0.1/PoE2CraftAdvisor-Windows-x64-v2.0.1.zip",
+  "sha256": "",
+  "notes": "v2.0.1 修正版：1) 修復 Windows 4K／遊戲背景下拖拉及調整視窗大小導致 WebView2 畫面全黑（預設改用純 2D 軟體合成 --disable-gpu --disable-gpu-compositing 避開 DirectComposition／GPU 爭搶，保留 --gpu 參數切換回硬體加速；對齊 PerMonitorV2 DPI 設定與 AutoScaleMode.None；補齊 ResizeEnd／DpiChanged／WM_DISPLAYCHANGE／最小化還原重繪與邊界同步；新增 WebView2 ProcessFailed 記錄至 %LOCALAPPDATA%\\PoE2CraftAdvisor\\crash.log 及有限次自動復原並保留做裝進度）；2) 併入任務 0010 覆核跟進（明文排除珠寶／Waystone／Tablet 使用 Greater/Perfect 崇高石、清理 .csproj 空 glob）。",
   "date": "2026-12-30"
 }

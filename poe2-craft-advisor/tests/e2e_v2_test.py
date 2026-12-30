@@ -24,6 +24,21 @@ from playwright.sync_api import sync_playwright
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:18766").rstrip("/")
 OUT_DIR = os.environ.get("E2E_OUT_DIR", "./e2e-screenshots")
 
+
+def _load_expected_version():
+    manifest_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "version.json")
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            ver = str(json.load(f).get("version", "")).strip()
+            if ver:
+                return ver
+    except Exception:
+        pass
+    return "2.0.1"
+
+
+EXPECTED_VERSION = _load_expected_version()
+
 RESULTS = []
 CONSOLE_ERRORS = []
 PAGE_ERRORS = []
@@ -208,7 +223,7 @@ Reaver Sword
         page.goto(BASE_URL + "/", wait_until="networkidle")
         page.wait_for_selector(".welcome-card", timeout=5000)
         check("Low #15: Initial unconfigured state displays .welcome-card", page.locator(".welcome-card").is_visible())
-        check("E2E 1: Version tag shows v2.0.0", "2.0.0" in page.locator("#ver-tag").inner_text())
+        check(f"E2E 1: Version tag shows v{EXPECTED_VERSION}", EXPECTED_VERSION in page.locator("#ver-tag").inner_text())
         check_all_4_tabs_visible(page, "welcome 1600x960")
         page.screenshot(path=os.path.join(OUT_DIR, "v2_e2e_welcome.png"))
 
@@ -481,7 +496,7 @@ Reaver Sword
 
         page.click("#tab-btn-report")
         page.wait_for_selector("#report-pre")
-        check("E2E 9: Text report tab populated with v2.0.0", "v2.0.0" in page.locator("#report-pre").inner_text())
+        check(f"E2E 9: Text report tab populated with v{EXPECTED_VERSION}", f"v{EXPECTED_VERSION}" in page.locator("#report-pre").inner_text())
 
         # Medium #5: Target 0 Done (Prefix) + Target 1 Remaining (Suffix) -> '填呢步結果' pre-fills Suffix!
         page.click("#tab-btn-roadmap")

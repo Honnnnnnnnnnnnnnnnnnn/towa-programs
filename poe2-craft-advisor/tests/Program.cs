@@ -1834,6 +1834,57 @@ Item Level: 75
             && MaterialCatalog.Find("exalted-greater")!.Mechanics.Contains("Waystone")
             && MaterialCatalog.Find("exalted-perfect")!.Mechanics.Contains("Tablet"));
     }
+
+    // ---------- 0010-v201: WebView2 black-screen fix host options & recovery limiter ----------
+    {
+        Check("0010-v201 default browser args disable GPU & GPU compositing",
+            WebViewHostOptions.BuildBrowserArguments(null, _ => null) == "--disable-gpu --disable-gpu-compositing");
+        Check("0010-v201 default user data subfolder is WebView2",
+            WebViewHostOptions.UserDataSubfolder(null, _ => null) == "WebView2");
+        Check("0010-v201 --gpu flag returns null browser args",
+            WebViewHostOptions.BuildBrowserArguments(new[] { "--gpu" }, _ => null) is null);
+        Check("0010-v201 --gpu flag uses separate WebView2-gpu subfolder",
+            WebViewHostOptions.UserDataSubfolder(new[] { "--GPU" }, _ => null) == "WebView2-gpu");
+        Check("0010-v201 env var POE2_ADVISOR_USE_GPU=1 enables GPU rendering",
+            WebViewHostOptions.UseGpuRendering(Array.Empty<string>(), k => k == WebViewHostOptions.UseGpuEnvVar ? "1" : null));
+        Check("0010-v201 env var POE2_ADVISOR_USE_GPU=true enables GPU rendering",
+            WebViewHostOptions.UseGpuRendering(Array.Empty<string>(), k => k == WebViewHostOptions.UseGpuEnvVar ? " true " : null));
+        Check("0010-v201 env var POE2_ADVISOR_USE_GPU=0 stays in software mode",
+            !WebViewHostOptions.UseGpuRendering(Array.Empty<string>(), k => k == WebViewHostOptions.UseGpuEnvVar ? "0" : null));
+
+        var fakeNow = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        var limiter = new WebViewRecoveryLimiter(maxAttempts: 3, window: TimeSpan.FromSeconds(60), utcNow: () => fakeNow);
+        bool a1 = limiter.TryAcquire();
+        bool a2 = limiter.TryAcquire();
+        bool a3 = limiter.TryAcquire();
+        bool a4 = limiter.TryAcquire();
+        fakeNow = fakeNow.AddSeconds(61);
+        bool a5 = limiter.TryAcquire();
+        Check("0010-v201 WebViewRecoveryLimiter allows 3 attempts, blocks 4th in 60s, recovers after window",
+            a1 && a2 && a3 && !a4 && a5 && limiter.RecentCount == 1);
+
+        var sz4k = WebViewHostOptions.ComputeInitialWindowSize(3840, 2112, 144);
+        Check("0010-v201 ComputeInitialWindowSize 4K 144 DPI scales cleanly inside work area",
+            sz4k.Width == 2040 && sz4k.Height == 1260);
+        var sz1080 = WebViewHostOptions.ComputeInitialWindowSize(1920, 1040, 96);
+        Check("0010-v201 ComputeInitialWindowSize 1080p 96 DPI fits work area",
+            sz1080.Width == 1360 && sz1080.Height == 840);
+        var szSmall = WebViewHostOptions.ComputeInitialWindowSize(1000, 640, 96);
+        Check("0010-v201 ComputeInitialWindowSize clamps safely on small screen",
+            szSmall.Width == 960 && szSmall.Height == 600);
+        var szEmpty = WebViewHostOptions.ComputeInitialWindowSize(0, 0, 96);
+        Check("0010-v201 ComputeInitialWindowSize empty work area falls back to 1600x960",
+            szEmpty.Width == 1600 && szEmpty.Height == 960);
+
+        Check("0010-v201 ShouldSyncWebViewBounds false when minimized or zero size",
+            !WebViewHostOptions.ShouldSyncWebViewBounds(true, 1200, 800)
+            && !WebViewHostOptions.ShouldSyncWebViewBounds(false, 0, 800)
+            && !WebViewHostOptions.ShouldSyncWebViewBounds(false, 1200, 0)
+            && WebViewHostOptions.ShouldSyncWebViewBounds(false, 1200, 800));
+
+        Check("0010-v201 UpdateLogic.CurrentVersion is 2.0.1 and newer than 2.0.0",
+            UpdateLogic.CurrentVersion == "2.0.1" && UpdateLogic.IsNewer("2.0.1", "2.0.0"));
+    }
 }
 
 static bool TestResetHelper(CraftSession s) { s.Reset(); return true; }

@@ -15,6 +15,7 @@
     <Compile Include="../src/Bridge.cs" Link="Bridge.cs" />
     <EmbeddedResource Include="../data/affixes.json" Link="affixes.json" />
     <Compile Include="../src/Update.cs" Link="Update.cs" />
+    <Compile Include="../src/HostOptions.cs" Link="HostOptions.cs" />
     <Compile Include="../src/Icons.cs" Link="Icons.cs" />
     <Compile Include="../src/IconsData.cs" Link="IconsData.cs" />
   </ItemGroup>

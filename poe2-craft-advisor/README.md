@@ -1,8 +1,14 @@
-# PoE2 做裝顧問 v2.0.0 使用說明
+# PoE2 做裝顧問 v2.0.1 使用說明
 
 跟 PSYPOE 條片嘅概念（做裝模擬、詞綴概率、成本與市集比價）做嘅原創程式，全面升級為 WebView2 暗黑 PoE2 金屬風互動工作台。
 
 > **系統要求**：Windows x64（Windows 11 內建 **Microsoft Edge WebView2 Runtime**；部分 Windows 10 若缺少，程式會彈繁中提示並提供 Microsoft Evergreen 官方下載頁）。
+
+## v2.0.1 修正（2026-12-30）
+- **修復拖拉／縮放視窗全黑**：針對 4K Windows 同時運行 PoE2（DX12／Vulkan）時 WebView2 拖拉或調整視窗大小會變全黑嘅問題，預設改用純 2D 軟體合成（`--disable-gpu --disable-gpu-compositing`）避開 DirectComposition／GPU 爭搶（如想切回硬體加速可加啟動參數 `--gpu` 或環境變數 `POE2_ADVISOR_USE_GPU=1`）。
+- **DPI 與重繪加固**：對齊 `<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` 與 `AutoScaleMode.None`，補齊 `ResizeEnd`／`DpiChanged`／`WM_DISPLAYCHANGE`／還原視窗嘅邊界同步與 `hostRepaint` 重繪通知。
+- **異常診斷與自動復原**：新增 WebView2 `ProcessFailed` 記錄（寫入 `%LOCALAPPDATA%\PoE2CraftAdvisor\crash.log`，含 Runtime 版本、DPI 與錯誤碼）同有限次自動復原（重載／重建控制項，保留做裝進度）。
+- **併入任務 0010 覆核跟進**：明文排除珠寶／Waystone／Tablet 使用 Greater/Perfect 崇高石，並清理 `.csproj` 空 glob。
 
 ## v2.0.0 重構亮點（2026-12-30）
 1. **WebView2 單檔離線工作台**：薄 WinForms + WebView2 Host，全部 UI（HTML/CSS/JS）、詞綴庫與 **56 個真遊戲 PNG 圖示** 嵌入程式資源，經記憶體路由 `https://poe2craft.local/*` 離線供應（零外部 CDN、嚴格 CSP、`openUrl` 域名白名單防繞過）。

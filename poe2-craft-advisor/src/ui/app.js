@@ -1,4 +1,4 @@
-/* PoE2 做裝顧問 v2.0.0 — 離線 Vanilla JS 前端 (嚴格遵循 bridge_contract.md) */
+/* PoE2 做裝顧問 v2.0.1 — 離線 Vanilla JS 前端 (嚴格遵循 bridge_contract.md) */
 (() => {
   "use strict";
 
@@ -280,8 +280,19 @@
           rawText: String(msg.rawText || "")
         };
         renderClipboardStrip();
+      } else if (msg.type === "hostRepaint") {
+        triggerHostRepaint();
       }
     }
+  }
+
+  function triggerHostRepaint() {
+    hideMaterialTooltip();
+    closeQuickMenu();
+    document.documentElement.style.backgroundColor = "#0a0909";
+    window.requestAnimationFrame(() => {
+      document.documentElement.style.backgroundColor = "";
+    });
   }
 
   function initBridge() {
@@ -355,7 +366,7 @@
   // ======================== TOPBAR ========================
   function renderTopbar() {
     const meta = appState.meta || {};
-    $("ver-tag").textContent = meta.version ? `v${meta.version}` : "v2.0.0";
+    $("ver-tag").textContent = meta.version ? `v${meta.version}` : "v2.0.1";
     $("lbl-league").textContent = meta.league || "未設定聯盟";
 
     const baseType = (meta.baseType || "").trim();
@@ -2053,7 +2064,7 @@
 
   function renderUpdateModalBody() {
     const upd = appState?.meta?.update || {};
-    const curVer = appState?.meta?.version || "2.0.0";
+    const curVer = appState?.meta?.version || "2.0.1";
     const statusMap = {
       idle: "待檢查",
       checking: "正在檢查 GitHub Release…",
