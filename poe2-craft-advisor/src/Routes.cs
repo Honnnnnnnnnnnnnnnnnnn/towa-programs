@@ -221,8 +221,8 @@ internal static class RoutePlanner
                     null, null, "唔建議", ess.PerfectNote + "，所以唔列入成功率比較。"));
         }
 
-        // ---- 重鑄標記 Forgemark（聯盟 Reforging Bench，換走一條垃圾詞；珠寶唔適用）----
-        if (rarity == "Rare" && !s.HasFractured && hasPool && !s.ClassKey.StartsWith("jewel"))
+        // ---- 重鑄標記 Forgemark（聯盟 Reforging Bench，換走一條垃圾詞）----
+        if (rarity == "Rare" && !s.HasFractured && hasPool)
         {
             // 假設換走同邊一條非目標垃圾詞：佢嘅 family 回到池，其他已有詞排除
             var presentSide = s.PresentFamilies
@@ -230,35 +230,50 @@ internal static class RoutePlanner
             if (presentSide.Count > 0)
             {
                 var presentAfter = s.PresentFamilies.Except(new[] { presentSide[0] }).ToList();
-                var (cheapName, cheapPrice, greaterName, greaterPrice, perfectName, perfectPrice) =
-                    ForgemarkTierInfo(s.ClassKey, prices);
-                // v1.12 (P1-B): ilvl <= 64 先可以用平檔 Forgemark（Crimson Iron / Scarlet Hide / Vermilion Gold）
-                if (s.ItemLevel!.Value <= 64)
+                if (s.ClassKey.StartsWith("jewel"))
                 {
-                    var cheapProb = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
+                    // v1.13.1 (0009 L11, Nene 覆核修正＋雙重核實): 稀有珠寶專用 Raw Bloodstone
+                    //（任何 ilvl 適用、冇 Greater/Perfect 檔、結果變 Fractured 鎖死）。
+                    var jewelProb = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
                         presentAfter, 1, 1, true, 0)?.ProbPct;
-                    if (cheapProb is not null)
-                        routes.Add(new("forgemark-cheap", $"平檔 Forgemark 重鑄（{cheapName}，限 ilvl≤64）",
-                            new[] { "fracturing" }, cheapProb, Cost(cheapPrice),
-                            "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；目前只計單換 1 條",
-                            $"ilvl≤64 可用平檔 {cheapName}（比 Greater 平 80–280 倍），無最低詞級過濾。"));
+                    if (jewelProb is not null)
+                        routes.Add(new("forgemark-raw-bloodstone", "Forgemark 重鑄（Raw Bloodstone，珠寶專用）",
+                            new[] { "fracturing" }, jewelProb, Cost(prices.ForgemarkRawBloodstone),
+                            "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；珠寶冇 Greater/Perfect 檔（目前只計單換 1 條）",
+                            $"稀有珠寶專用 Raw Bloodstone（無 ilvl 上限，無最低詞級過濾）：標記一條{sideTw}垃圾詞換隨機新詞並鎖死。"));
                 }
-                string ilvlJumpNote = s.ItemLevel!.Value > 64
-                    ? $"（ilvl {s.ItemLevel} > 64，平檔 {cheapName} 用唔到，被迫用貴檔）"
-                    : "";
-                foreach (var (id, label, floor, price) in new[]
+                else
                 {
-                    ("forgemark-35", $"Greater Forgemark 重鑄（{greaterName}，最低詞級 35）", 35, greaterPrice),
-                    ("forgemark-50", $"Perfect Forgemark 重鑄（{perfectName}，最低詞級 50）", 50, perfectPrice),
-                })
-                {
-                    var prob = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
-                        presentAfter, 1, 1, true, floor)?.ProbPct;
-                    if (prob is null) continue;
-                    routes.Add(new(id, label, new[] { "fracturing" }, prob,
-                        Cost(price),
-                        "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；揀邊條換由你定，唔會傷其他詞（目前只計單換 1 條）",
-                        $"聯盟 Reforging Bench（Varric）：標記一條{sideTw}垃圾詞換隨機新詞並鎖死。{ilvlJumpNote}"));
+                    var (cheapName, cheapPrice, greaterName, greaterPrice, perfectName, perfectPrice) =
+                        ForgemarkTierInfo(s.ClassKey, prices);
+                    // v1.12 (P1-B): ilvl <= 64 先可以用平檔 Forgemark（Crimson Iron / Scarlet Hide / Vermilion Gold）
+                    if (s.ItemLevel!.Value <= 64)
+                    {
+                        var cheapProb = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
+                            presentAfter, 1, 1, true, 0)?.ProbPct;
+                        if (cheapProb is not null)
+                            routes.Add(new("forgemark-cheap", $"平檔 Forgemark 重鑄（{cheapName}，限 ilvl≤64）",
+                                new[] { "fracturing" }, cheapProb, Cost(cheapPrice),
+                                "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；目前只計單換 1 條",
+                                $"ilvl≤64 可用平檔 {cheapName}（比 Greater 平 80–280 倍），無最低詞級過濾。"));
+                    }
+                    string ilvlJumpNote = s.ItemLevel!.Value > 64
+                        ? $"（ilvl {s.ItemLevel} > 64，平檔 {cheapName} 用唔到，被迫用貴檔）"
+                        : "";
+                    foreach (var (id, label, floor, price) in new[]
+                    {
+                        ("forgemark-35", $"Greater Forgemark 重鑄（{greaterName}，最低詞級 35）", 35, greaterPrice),
+                        ("forgemark-50", $"Perfect Forgemark 重鑄（{perfectName}，最低詞級 50）", 50, perfectPrice),
+                    })
+                    {
+                        var prob = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
+                            presentAfter, 1, 1, true, floor)?.ProbPct;
+                        if (prob is null) continue;
+                        routes.Add(new(id, label, new[] { "fracturing" }, prob,
+                            Cost(price),
+                            "一次性：一件只可重鑄一次，結果詞變 Fractured 鎖死；揀邊條換由你定，唔會傷其他詞（目前只計單換 1 條）",
+                            $"聯盟 Reforging Bench（Varric）：標記一條{sideTw}垃圾詞換隨機新詞並鎖死。{ilvlJumpNote}"));
+                    }
                 }
             }
         }

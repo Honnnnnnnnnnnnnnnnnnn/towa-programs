@@ -180,6 +180,8 @@ internal static class MaterialPrices
         ("forgemark-sovereign-iron", "Forgemarks", "sovereign-iron"),
         ("forgemark-undying-hide", "Forgemarks", "undying-hide"),
         ("forgemark-eternal-gold", "Forgemarks", "eternal-gold"),
+        // v1.13.1 live-verified 2026-12-30 on poe.ninja Forgemarks (Rare Jewel sole Forgemark, any ilvl)
+        ("forgemark-raw-bloodstone", "Forgemarks", "raw-bloodstone"),
     };
 
     /// <summary>Shown next to auto-fetched prices: source + what the number is/isn't.</summary>

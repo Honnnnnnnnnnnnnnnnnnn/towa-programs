@@ -1,8 +1,8 @@
 {
   "name": "PoE2 做裝顧問",
-  "version": "1.13.0",
-  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.13.0/PoE2CraftAdvisor-Windows-x64-v1.13.0.zip",
-  "sha256": "5cba9e6cc9bf0b8637fef3a6027d73dbf6d46c98a49aa81a2245601cc2b937e2",
-  "notes": "v1.13.0（任務 0009 全面程式碼與邏輯檢核重整）：(1) 修 Normal/Magic 升 Rare 後漏擴展空位導致誤出無效石騰位步，並同步 SimulateCost；(2) 修繁中白裝「普通」正規化、複合詞合併、繁中力量詞誤污染需求、繁中武器屬性漏濾；(3) 修褻瀆詞納入 SessionMod 與詞綴池排除（解決 MaxPrefix 漏計同 Fracturing 雙扣）；(4) 修有權重類別中個別缺權重詞綴（施法速度/手套暴擊）誤報 0% 變 1000 次崇高；(5) 修路線排名將三合一毀裝納入最抵基準導致保留現裝全標太貴，並排除珠寶 Forgemark；(6) 修 Undo/Reset 漏還原 ClassKey/ilvl/褻瀆/破裂、珠寶升稀有上限 2/2、重複 ninjaId 崩潰；(7) 修 WinForms 字體/ToolTip/流程圖控件 GDI handle 洩漏與查材料價後即時重繪。",
+  "version": "1.13.1",
+  "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.13.1/PoE2CraftAdvisor-Windows-x64-v1.13.1.zip",
+  "sha256": "",
+  "notes": "v1.13.1（任務 0009 覆核修正 L11）：Nene 覆核指正並經 AG 雙重核實 poe.ninja＋poe2db——稀有珠寶專用 Forgemark 材料為 Raw Bloodstone（任何 ilvl 適用、無 Greater/Perfect 檔、結果變 Fractured 鎖死）。移除 v1.13.0 對珠寶 Forgemark 嘅全面排除，新增 Raw Bloodstone 路線、接入 poe.ninja raw-bloodstone 即時價格並修正珠寶 ilvl>64 警告。",
   "date": "2026-12-30"
 }

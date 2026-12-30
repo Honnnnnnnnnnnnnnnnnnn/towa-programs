@@ -190,7 +190,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PoE2 做裝顧問 v1.13.0";
+        Text = "PoE2 做裝顧問 v1.13.1";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1500, 950);
         MinimumSize = new Size(1100, 720);
@@ -303,7 +303,7 @@ internal sealed class MainForm : Form
         };
         var sub = new Label
         {
-            Text = "v1.13.0｜邏輯全面檢核修復 · 路線比較 · 每步快取停手檢查 · ilvl≤64 警告 · 詞綴池成功率 · 互動逐步",
+            Text = "v1.13.1｜珠寶 Raw Bloodstone 重鑄 · 路線比較 · 每步快取停手檢查 · ilvl≤64 警告 · 詞綴池成功率 · 互動逐步",
             Font = Theme.Caption, ForeColor = Theme.TextSecondary,
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(16, 12, 0, 0),
         };
@@ -1053,6 +1053,7 @@ internal sealed class MainForm : Form
             ForgemarkSovereignIron = Auto("forgemark-sovereign-iron"),
             ForgemarkUndyingHide = Auto("forgemark-undying-hide"),
             ForgemarkEternalGold = Auto("forgemark-eternal-gold"),
+            ForgemarkRawBloodstone = Auto("forgemark-raw-bloodstone"),
             BaseItem = Get("baseItem"), BoneAncient = Get("boneAncient"),
             DivineInChaos = Get("divineInChaos"), ExaltedInChaos = Get("exaltedInChaos"),
         };

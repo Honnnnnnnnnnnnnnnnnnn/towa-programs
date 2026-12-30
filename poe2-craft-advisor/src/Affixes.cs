@@ -514,6 +514,12 @@ internal static class AffixDb
         string classKey, int? itemIlvl, CurrencyPrices prices, IEnumerable<string>? focusFamilies = null)
     {
         if (itemIlvl is not { } ilvl || ilvl <= 0) return null;
+        if (classKey.StartsWith("jewel"))
+        {
+            string rbPrice = prices.ForgemarkRawBloodstone > 0
+                ? $"（現價約 {prices.ForgemarkRawBloodstone:0.#}c）" : "";
+            return $"✓ 珠寶（ilvl {ilvl}）：重鑄專用 Raw Bloodstone{rbPrice}（任何 ilvl 適用，冇 Greater/Perfect 檔次跳升）；褻瀆用 Preserved Cranium（無上限）。";
+        }
         if (ilvl <= 64)
             return $"✓ ilvl {ilvl} ≤ 64：可用平檔重鑄（Crimson Iron／Scarlet Hide／Vermilion Gold）同破碎骨 Gnawed（Max ilvl 64），但 ilvl 65–82 高 Tier 詞綴滾唔到。";
 

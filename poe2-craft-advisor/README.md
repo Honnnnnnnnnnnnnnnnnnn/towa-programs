@@ -1,7 +1,10 @@
-# PoE2 做裝顧問 v1.13.0 使用說明
+# PoE2 做裝顧問 v1.13.1 使用說明
 
 跟 PSYPOE 條片嘅概念（做裝模擬、詞綴概率、成本與市集比價）做嘅原創程式。
 註：PSYPOE 本身公開資料未能核實（官網/repo/授權都搵唔到），所以呢個係按功能概念原創實現，冇抄任何代碼。
+
+## v1.13.1 覆核修正（2026-12-30，任務 0009 L11：珠寶 Forgemark 專用 Raw Bloodstone）
+- **珠寶 Forgemark 路線修正**：按 Nene 覆核指正並經 poe.ninja＋poe2db 雙重核實，稀有珠寶有專用 Forgemark 材料 **Raw Bloodstone**（任何 ilvl 適用、冇 Greater/Perfect 檔、結果變 Fractured 鎖死）。移除 v1.13.0 對珠寶 Forgemark 嘅錯誤排除，改出 `Raw Bloodstone` 路線、`MaterialPrices` 接入 poe.ninja `Forgemarks` 分類 `raw-bloodstone` 即時價，並修正珠寶 `ilvl > 64` 策略提示（唔再誤報防具 Hide 檔次跳升）。
 
 ## v1.13.0 全面檢核重整（2026-12-30，任務 0009：全線程式碼與做裝邏輯審查修復）
 - **規劃與模擬邏輯（Planner / SimulateCost）**：
