@@ -1794,6 +1794,46 @@ Item Level: 75
             rbPlan.Steps[1].RouteOptions.Any(r => r.Id == "exalt-omen")
             && rbPlan.Steps[1].RouteOptions.Any(r => r.Id.StartsWith("desecrated")));
     }
+
+    // 任務 0010 覆核跟進 #1: 珠寶／Waystone／Tablet 明文排除 Greater/Perfect 崇高（唔靠 affixes.json ilvl=1 副作用）
+    {
+        foreach (var blocked in new[] { "jewel_ruby", "jewel_sapphire", "jewel_emerald", "jewel", "waystone", "waystones", "Waystone", "tablet", "tablets", "Tablet" })
+            Check($"0010-f1 AllowsTieredExalted false for {blocked}", !RoutePlanner.AllowsTieredExalted(blocked));
+        foreach (var allowed in new[] { "two_hand_swords", "rings", "amulets", "gloves_str", "belts", "body_armours_int" })
+            Check($"0010-f1 AllowsTieredExalted true for {allowed}", RoutePlanner.AllowsTieredExalted(allowed));
+
+        var jwlState82 = new CraftState
+        {
+            Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, TotalMods = 2,
+            ClassKey = "jewel_ruby", ItemLevel = 82, PrefixMods = 1, SuffixMods = 1,
+            PresentFamilies = new() { "IncreasedArmour", "FireResistance" },
+        };
+        var aoeTgt = new CraftTarget("範圍效果", "Prefix", "", "", "AreaOfEffect");
+        var jwlPrices = new CurrencyPrices { Exalted = 0.05, GreaterExalted = 2, PerfectExalted = 80, OmenSinistral = 1.3, ForgemarkRawBloodstone = 8 };
+        var jwlCmp = RoutePlanner.Compare(jwlState82, aoeTgt, 5, jwlPrices, RouteMode.MaxChance);
+        Check("0010-f1 jewel ilvl82 has plain/omen exalt but NO exalt-35/exalt-50",
+            jwlCmp.Routes.Any(r => r.Id == "exalt-plain")
+            && jwlCmp.Routes.Any(r => r.Id == "exalt-omen")
+            && jwlCmp.Routes.All(r => r.Id is not ("exalt-35" or "exalt-50")));
+
+        var (_, jwlEffDetail, _, _) = Planner.EffectiveProb(jwlState82, aoeTgt, 5, jwlState82.PresentFamilies, 1, 1, true);
+        Check("0010-f1 EffectiveProb jewel ilvl82 omits Greater/Perfect Exalted",
+            !jwlEffDetail.Contains("Greater 崇高石") && !jwlEffDetail.Contains("Perfect 崇高石"));
+
+        foreach (var futureClass in new[] { "waystone", "tablet" })
+        {
+            var fcState = new CraftState { Rarity = "Rare", OpenPrefix = 2, OpenSuffix = 2, TotalMods = 2, ClassKey = futureClass, ItemLevel = 82, PrefixMods = 1, SuffixMods = 1 };
+            var fcCmp = RoutePlanner.Compare(fcState, aoeTgt, 5, jwlPrices, RouteMode.MaxChance);
+            Check($"0010-f1 future class {futureClass} excludes exalt-35/exalt-50",
+                fcCmp.Routes.Any(r => r.Id == "exalt-plain")
+                && fcCmp.Routes.All(r => r.Id is not ("exalt-35" or "exalt-50")));
+        }
+
+        Check("0010-f1 Icons.cs exalted-greater/perfect note exclusion",
+            MaterialCatalog.Find("exalted-greater")!.Mechanics.Contains("珠寶")
+            && MaterialCatalog.Find("exalted-greater")!.Mechanics.Contains("Waystone")
+            && MaterialCatalog.Find("exalted-perfect")!.Mechanics.Contains("Tablet"));
+    }
 }
 
 static bool TestResetHelper(CraftSession s) { s.Reset(); return true; }

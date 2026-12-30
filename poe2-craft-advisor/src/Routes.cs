@@ -45,6 +45,16 @@ internal static class RoutePlanner
     /// <summary>太貴閾值：每1%成本超過最抵路線呢個倍數就唔建議。</summary>
     public const double TooExpensiveMultiple = 5.0;
 
+    /// <summary>
+    /// Greater/Perfect 崇高石只適用於裝備（武器／防具／飾品）；
+    /// 珠寶（jewel*）明文排除，唔靠 affixes.json ilvl=1 副作用；
+    /// 日後若支援 Waystone（waystone*）／Tablet（tablet*）同樣明文排除。
+    /// </summary>
+    internal static bool AllowsTieredExalted(string classKey) =>
+        !classKey.StartsWith("jewel", StringComparison.OrdinalIgnoreCase)
+        && !classKey.StartsWith("waystone", StringComparison.OrdinalIgnoreCase)
+        && !classKey.StartsWith("tablet", StringComparison.OrdinalIgnoreCase);
+
     // Essence 保底對照（已核實部分，poe2db/Mobalytics 1.0）：
     // Greater（魔法→稀有保底）/ Perfect（稀有移除一條再加特殊保底）。
     private static readonly Dictionary<string, (string Greater, string? Perfect, string PerfectNote)> EssenceMap = new()
@@ -152,22 +162,23 @@ internal static class RoutePlanner
                     "可逆性中：出垃圾填最後空位",
                     "另一邊滿咗，崇高只能加呢邊，食 Omen 係浪費。" + TierNote(s, family, target, 0)));
             }
-            foreach (var (label, floor, price, icon) in new[]
-            {
-                ("Greater 崇高石（最低詞級 35）", 35, prices.GreaterExalted, "exalted-greater"),
-                ("Perfect 崇高石（最低詞級 50）", 50, prices.PerfectExalted, "exalted-perfect"),
-            })
-            {
-                if (s.ItemLevel is { } il && il < floor) continue;
-                var prob = PoolProb(bothOpen, floor);
-                if (prob is null) continue;
-                string[] icons = bothOpen ? new[] { icon, omenId } : new[] { icon };
-                routes.Add(new($"exalt-{floor}", label + (bothOpen ? " + 鎖邊 Omen" : ""),
-                    icons, prob,
-                    bothOpen ? Cost(price, omenCost) : Cost(price),
-                    "可逆性中；貨幣貴啲",
-                    $"最低詞綴等級 {floor} 過濾低階 Tier，池細咗、成功率升，兼避低 Tier 垃圾。" + TierNote(s, family, target, floor)));
-            }
+            if (AllowsTieredExalted(s.ClassKey))
+                foreach (var (label, floor, price, icon) in new[]
+                {
+                    ("Greater 崇高石（最低詞級 35）", 35, prices.GreaterExalted, "exalted-greater"),
+                    ("Perfect 崇高石（最低詞級 50）", 50, prices.PerfectExalted, "exalted-perfect"),
+                })
+                {
+                    if (s.ItemLevel is { } il && il < floor) continue;
+                    var prob = PoolProb(bothOpen, floor);
+                    if (prob is null) continue;
+                    string[] icons = bothOpen ? new[] { icon, omenId } : new[] { icon };
+                    routes.Add(new($"exalt-{floor}", label + (bothOpen ? " + 鎖邊 Omen" : ""),
+                        icons, prob,
+                        bothOpen ? Cost(price, omenCost) : Cost(price),
+                        "可逆性中；貨幣貴啲",
+                        $"最低詞綴等級 {floor} 過濾低階 Tier，池細咗、成功率升，兼避低 Tier 垃圾。" + TierNote(s, family, target, floor)));
+                }
         }
 
         // ---- 褻瀆 Desecrated（稀有、一件一條、有空位或滿位移除）----
