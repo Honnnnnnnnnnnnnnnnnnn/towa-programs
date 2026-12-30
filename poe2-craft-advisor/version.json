@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "2.0.0",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v2.0.0/PoE2CraftAdvisor-Windows-x64-v2.0.0.zip",
-  "sha256": "",
+  "sha256": "e901f336b91f12ec75acfe85e4722a85b0ec0a198092f1731677ed499de11180",
   "notes": "v2.0.0 重大重構：1) 全面升級為 WebView2 深色 PoE2 工作台介面（純記憶體離線資源路由、支援 56 個真遊戲圖示與 47 格獨立價格輸入）；2) 新增 Tier-aware 機率引擎（支援指定 T1/T2+ 門檻、超出 ilvl 回傳誠實 0%、無權重類別等階估計、弱階目標詞可由 Forgemark/混沌石替換重鑄、Essence 固定階誠實標示）；3) Round 2 A1 排名邏輯（最大機率模式推真正最高成功率並附超標警告與平價替代，成本優先排除太貴）；4) 互動模擬裝備圖（支援原地修改/移除/切換破裂鎖定/重鑄替換/完整 Undo 與 Reset）；5) 動態路線規劃引擎與同步蒙地卡羅模擬（支援逐步手動切換路線）。",
   "date": "2026-12-30"
 }
