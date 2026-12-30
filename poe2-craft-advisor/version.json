@@ -2,7 +2,7 @@
   "name": "PoE2 做裝顧問",
   "version": "1.13.1",
   "downloadUrl": "https://github.com/Honnnnnnnnnnnnnnnnnnn/towa-programs/releases/download/poe2-craft-advisor-v1.13.1/PoE2CraftAdvisor-Windows-x64-v1.13.1.zip",
-  "sha256": "",
+  "sha256": "f1f341fb6195773cb648d061609e6531420a271a828fa4dde2f29360f0dcf3b8",
   "notes": "v1.13.1（任務 0009 覆核修正 L11）：Nene 覆核指正並經 AG 雙重核實 poe.ninja＋poe2db——稀有珠寶專用 Forgemark 材料為 Raw Bloodstone（任何 ilvl 適用、無 Greater/Perfect 檔、結果變 Fractured 鎖死）。移除 v1.13.0 對珠寶 Forgemark 嘅全面排除，新增 Raw Bloodstone 路線、接入 poe.ninja raw-bloodstone 即時價格並修正珠寶 ilvl>64 警告。",
   "date": "2026-12-30"
 }
