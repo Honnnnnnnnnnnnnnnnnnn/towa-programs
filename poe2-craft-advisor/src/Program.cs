@@ -29,6 +29,11 @@ internal static class CrashLog
         try { File.AppendAllText(LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {stage}: {ex}\r\n"); } catch { }
     }
 
+    public static void WriteInfo(string stage, string message)
+    {
+        try { File.AppendAllText(LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {stage}: {message}\r\n"); } catch { }
+    }
+
     public static void Show(string stage, Exception ex)
     {
         Write(stage, ex);
@@ -45,7 +50,7 @@ internal static class CrashLog
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         Application.ThreadException += (_, e) => CrashLog.Show("介面執行緒", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -55,10 +60,11 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { CrashLog.Write("背景工作", e.Exception); e.SetObserved(); };
         try
         {
-            CrashLog.Write("啟動 v2.0.0", null);
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             ApplicationConfiguration.Initialize();
-            Application.Run(new MainForm());
+            CrashLog.WriteInfo(
+                $"啟動 v{UpdateLogic.CurrentVersion}",
+                $"HighDpiMode={Application.HighDpiMode} BrowserArgs={WebViewHostOptions.BuildBrowserArguments(args) ?? "(default-gpu)"}");
+            Application.Run(new MainForm(args));
         }
         catch (Exception ex)
         {
@@ -68,28 +74,45 @@ internal static class Program
 }
 
 /// <summary>
-/// PoE2 做裝顧問 v2.0.0：薄 WinForms + WebView2 Host。
+/// PoE2 做裝顧問 v2.0.1：薄 WinForms + WebView2 Host。
 /// 所有邏輯由純 net8.0 CraftAppBridge 處理；所有 UI 與 56 個 PNG 圖示經記憶體資源路由供應（零磁碟解壓、零外部 CDN）。
+/// 預設啟用純 2D 軟體合成（--disable-gpu --disable-gpu-compositing）避免與 PoE2 DX12/Vulkan 或 G-Sync/MPO 衝突導致拖拉縮放全黑；可用 --gpu 切換回硬體加速。
 /// </summary>
 internal sealed class MainForm : Form
 {
     private const string VirtualOrigin = "https://poe2craft.local";
     private const string WebView2DownloadUrl = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/";
+    private const int WM_DISPLAYCHANGE = 0x007E;
     private static readonly Regex IconIdRegex = new(@"^[a-z0-9-]+$", RegexOptions.Compiled);
     private static readonly Color DarkBg = Color.FromArgb(0x0A, 0x09, 0x08);
 
-    private readonly WebView2 _webView;
+    private readonly string[] _args;
     private readonly CraftAppBridge _bridge;
+    private readonly WebViewRecoveryLimiter _recoveryLimiter = new(maxAttempts: 3, window: TimeSpan.FromSeconds(60));
+    private readonly System.Windows.Forms.Timer _refreshTimer;
+    private WebView2 _webView;
+    private bool _pendingBoundsNudge;
+    private bool _isRecreatingWebView;
+    private FormWindowState _lastWindowState;
     private bool _disposed;
 
-    public MainForm()
+    public MainForm(string[]? args = null)
     {
+        _args = args ?? Array.Empty<string>();
         Text = $"PoE2 做裝顧問 v{UpdateLogic.CurrentVersion}";
         BackColor = DarkBg;
         ForeColor = Color.FromArgb(0xF5, 0xEF, 0xE3);
+        AutoScaleMode = AutoScaleMode.None;
         MinimumSize = new Size(1024, 680);
-        Size = new Size(1600, 960);
+
+        var wa = Screen.PrimaryScreen?.WorkingArea ?? Rectangle.Empty;
+        var (initW, initH) = WebViewHostOptions.ComputeInitialWindowSize(wa.Width, wa.Height, DeviceDpi);
+        Size = new Size(initW, initH);
         StartPosition = FormStartPosition.CenterScreen;
+        _lastWindowState = WindowState;
+
+        _refreshTimer = new System.Windows.Forms.Timer { Interval = 60 };
+        _refreshTimer.Tick += (_, _) => PerformViewportRefresh();
 
         _bridge = new CraftAppBridge(new BridgeServices
         {
@@ -112,6 +135,77 @@ internal sealed class MainForm : Form
 
         Load += async (_, _) => await InitWebViewAsync();
         Activated += (_, _) => CheckClipboardOnActivate();
+        ResizeEnd += (_, _) => ScheduleViewportRefresh(nudgeBounds: true);
+        DpiChanged += (_, e) =>
+        {
+            CrashLog.WriteInfo("DpiChanged", $"{e.DeviceDpiOld} -> {e.DeviceDpiNew} Client={ClientSize.Width}x{ClientSize.Height}");
+            ScheduleViewportRefresh(nudgeBounds: true);
+        };
+        SizeChanged += (_, _) => OnFormSizeChanged();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == WM_DISPLAYCHANGE && !_disposed && IsHandleCreated)
+        {
+            ScheduleViewportRefresh(nudgeBounds: true);
+        }
+    }
+
+    private void OnFormSizeChanged()
+    {
+        var current = WindowState;
+        bool stateChanged = current != _lastWindowState;
+        bool restoredFromMin = _lastWindowState == FormWindowState.Minimized && current != FormWindowState.Minimized;
+        _lastWindowState = current;
+        if (restoredFromMin || (stateChanged && current != FormWindowState.Minimized))
+        {
+            ScheduleViewportRefresh(nudgeBounds: true);
+        }
+    }
+
+    private void ScheduleViewportRefresh(bool nudgeBounds)
+    {
+        if (_disposed || IsDisposed || !IsHandleCreated) return;
+        _pendingBoundsNudge |= nudgeBounds;
+        _refreshTimer.Stop();
+        _refreshTimer.Start();
+    }
+
+    private void PerformViewportRefresh()
+    {
+        _refreshTimer.Stop();
+        bool nudge = _pendingBoundsNudge;
+        _pendingBoundsNudge = false;
+
+        if (_disposed || IsDisposed || !IsHandleCreated) return;
+        if (!WebViewHostOptions.ShouldSyncWebViewBounds(WindowState == FormWindowState.Minimized, ClientSize.Width, ClientSize.Height))
+            return;
+
+        try
+        {
+            if (nudge && ClientSize.Width > 1)
+            {
+                _webView.Dock = DockStyle.None;
+                _webView.Bounds = new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height);
+                _webView.Bounds = ClientRectangle;
+                _webView.Dock = DockStyle.Fill;
+            }
+            else if (_webView.Bounds != ClientRectangle)
+            {
+                _webView.Bounds = ClientRectangle;
+            }
+
+            _webView.PerformLayout();
+            _webView.Invalidate(true);
+            _webView.Update();
+            PostJsonOnUiThread("{\"type\":\"hostRepaint\"}");
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("PerformViewportRefresh", ex);
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -119,6 +213,8 @@ internal sealed class MainForm : Form
         if (disposing)
         {
             _disposed = true;
+            _refreshTimer.Stop();
+            _refreshTimer.Dispose();
             _webView.Dispose();
         }
         base.Dispose(disposing);
@@ -147,17 +243,33 @@ internal sealed class MainForm : Form
 
             string userDataFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "PoE2CraftAdvisor", "WebView2");
+                "PoE2CraftAdvisor", WebViewHostOptions.UserDataSubfolder(_args));
             Directory.CreateDirectory(userDataFolder);
 
-            var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+            string? browserArgs = WebViewHostOptions.BuildBrowserArguments(_args);
+            CoreWebView2EnvironmentOptions? options = browserArgs is null
+                ? null
+                : new CoreWebView2EnvironmentOptions(browserArgs);
+
+            var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
             await _webView.EnsureCoreWebView2Async(env);
             if (_disposed || _webView.CoreWebView2 is null) return;
+
+            CrashLog.WriteInfo(
+                "WebView2 就緒",
+                $"Runtime={runtimeVer} DPI={DeviceDpi} Client={ClientSize.Width}x{ClientSize.Height} Mode={(browserArgs is null ? "gpu" : "software")}");
 
             var core = _webView.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = true;
             core.Settings.IsStatusBarEnabled = false;
+
+            core.ProcessFailed += OnWebViewProcessFailed;
+            core.NavigationCompleted += (_, e) =>
+            {
+                if (!e.IsSuccess)
+                    CrashLog.WriteInfo("NavigationCompleted", $"IsSuccess=false Status={e.WebErrorStatus} NavId={e.NavigationId}");
+            };
 
             // 記憶體資源攔截（唔用 SetVirtualHostNameToFolderMapping）
             core.AddWebResourceRequestedFilter($"{VirtualOrigin}/*", CoreWebView2WebResourceContext.All);
@@ -202,6 +314,88 @@ internal sealed class MainForm : Form
         catch (Exception ex)
         {
             CrashLog.Show("WebView2 初始化失敗", ex);
+        }
+    }
+
+    private void OnWebViewProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        CrashLog.WriteInfo(
+            "WebView2 ProcessFailed",
+            $"Kind={e.ProcessFailedKind} Reason={e.Reason} ExitCode={e.ExitCode} Desc={e.ProcessDescription ?? ""} Module={e.FailureSourceModulePath ?? ""} DPI={DeviceDpi} State={WindowState} Client={ClientSize.Width}x{ClientSize.Height}");
+
+        if (_disposed || IsDisposed) return;
+        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) return;
+
+        if (!_recoveryLimiter.TryAcquire())
+        {
+            try
+            {
+                BeginInvoke(() => MessageBox.Show(
+                    $"WebView2 畫面程序多次異常退出，已暫停自動復原以免反覆閃爍。\n\n詳細記錄已寫入：\n{CrashLog.LogPath}\n\n請將呢個 log 檔交俾 Nene／AG 分析。",
+                    $"PoE2 做裝顧問 v{UpdateLogic.CurrentVersion}",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning));
+            }
+            catch { }
+            return;
+        }
+
+        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+        {
+            try { BeginInvoke(async () => await RecreateWebViewAsync()); } catch { }
+            return;
+        }
+
+        if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited
+            or CoreWebView2ProcessFailedKind.FrameRenderProcessExited)
+        {
+            try { BeginInvoke(SafeReloadWebView); } catch { }
+            return;
+        }
+
+        try { BeginInvoke(() => ScheduleViewportRefresh(nudgeBounds: true)); } catch { }
+    }
+
+    private void SafeReloadWebView()
+    {
+        if (_disposed || IsDisposed || _webView.CoreWebView2 is null) return;
+        try
+        {
+            _webView.Reload();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("SafeReloadWebView", ex);
+            try { _webView.CoreWebView2?.Navigate($"{VirtualOrigin}/index.html"); } catch { }
+        }
+    }
+
+    private async Task RecreateWebViewAsync()
+    {
+        if (_disposed || IsDisposed || _isRecreatingWebView) return;
+        _isRecreatingWebView = true;
+        try
+        {
+            CrashLog.WriteInfo("WebView2 重建", "嘗試重建 WebView2 控制項（保留做裝進度）");
+            var old = _webView;
+            Controls.Remove(old);
+            old.Dispose();
+
+            _webView = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                DefaultBackgroundColor = DarkBg,
+            };
+            Controls.Add(_webView);
+            await InitWebViewAsync();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("RecreateWebViewAsync", ex);
+        }
+        finally
+        {
+            _isRecreatingWebView = false;
         }
     }
 
@@ -359,9 +553,9 @@ internal sealed class MainForm : Form
     {
         var choice = MessageBox.Show(
             "搵唔到 Microsoft Edge WebView2 Runtime。\n\n" +
-            "PoE2 做裝顧問 v2.0.0 需要 Evergreen WebView2 Runtime 先可以顯示介面（Windows 11 內建，部分 Windows 10 需手動安裝）。\n\n" +
+            $"PoE2 做裝顧問 v{UpdateLogic.CurrentVersion} 需要 Evergreen WebView2 Runtime 先可以顯示介面（Windows 11 內建，部分 Windows 10 需手動安裝）。\n\n" +
             "要唔要即刻打開 Microsoft 官方下載頁？",
-            "PoE2 做裝顧問 v2.0.0 — 缺少 WebView2 Runtime",
+            $"PoE2 做裝顧問 v{UpdateLogic.CurrentVersion} — 缺少 WebView2 Runtime",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning);
         if (choice == DialogResult.Yes)
