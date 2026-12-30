@@ -1067,11 +1067,25 @@ Adds 10 to 20 Fire Damage to Attacks
     Check("v113 L9 jewel magic->rare caps at 2P/2S",
         jwlSess.ApplyResult("Prefix", "p2") is null && jwlSess.Rarity == "Rare" && jwlSess.MaxPrefix == 2 && jwlSess.MaxSuffix == 2 && jwlSess.OpenPrefix == 0 && jwlSess.OpenSuffix == 1);
 
-    // L11: 珠寶唔會出現 Forgemark 路線
-    var jwlState = new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "jewel_ruby", ItemLevel = 75, PresentFamilies = new() { "JewelIncreasedLife" } };
-    var jwlAnyFam = AffixDb.Classes["jewel_ruby"].Families.First(f => f.Side == "Prefix");
-    var jwlRoutes = RoutePlanner.Compare(jwlState, new CraftTarget(jwlAnyFam.Tiers[0].TextEn, "Prefix", "", "", jwlAnyFam.Family), 5, new CurrencyPrices { Exalted = 1, ForgemarkScarletHide = 1, ForgemarkIncurableHide = 10 }, RouteMode.MaxChance);
-    Check("v113 L11 jewel has no Forgemark routes", !jwlRoutes.Routes.Any(r => r.Id.StartsWith("forgemark")));
+    // L11 (v1.13.1 Nene 覆核修正＋雙重核實): 稀有珠寶用專用 Forgemark Raw Bloodstone（任何 ilvl、冇 Greater/Perfect 檔）
+    var jwlPrefixFams = AffixDb.Classes["jewel_ruby"].Families.Where(f => f.Side == "Prefix").Take(2).ToList();
+    var jwlState = new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "jewel_ruby", ItemLevel = 75, PresentFamilies = new() { jwlPrefixFams[0].Family } };
+    var jwlTargetFam = jwlPrefixFams[1];
+    var jwlPrices = new CurrencyPrices { Exalted = 1, ForgemarkRawBloodstone = 6.8, ForgemarkScarletHide = 0.06, ForgemarkIncurableHide = 5.2 };
+    var jwlRoutes = RoutePlanner.Compare(jwlState, new CraftTarget(jwlTargetFam.Tiers[0].TextEn, "Prefix", "", "", jwlTargetFam.Family), 5, jwlPrices, RouteMode.MaxChance);
+    var jwlRbRoute = jwlRoutes.Routes.FirstOrDefault(r => r.Id == "forgemark-raw-bloodstone");
+    Check("v1131 L11 jewel Forgemark uses Raw Bloodstone",
+        jwlRbRoute is not null && jwlRbRoute.Name.Contains("Raw Bloodstone")
+        && jwlRbRoute.AttemptCostChaos is > 6.7 and < 6.9
+        && jwlRbRoute.SuccessPct is > 0);
+    Check("v1131 L11 jewel has no cheap/Greater/Perfect Forgemark grades",
+        !jwlRoutes.Routes.Any(r => r.Id is "forgemark-cheap" or "forgemark-35" or "forgemark-50"));
+    var rbMap = MaterialPrices.ToChaosMap(new[] { ("raw-bloodstone", 0.4776) }, 14.25);
+    Check("v1131 L11 MaterialPrices maps raw-bloodstone",
+        rbMap.TryGetValue("forgemark-raw-bloodstone", out var rbC) && Math.Abs(rbC - 0.4776 * 14.25) < 0.01);
+    var jwlIlvlNote = AffixDb.Ilvl64StrategyWarning("jewel_ruby", 75, jwlPrices);
+    Check("v1131 L11 jewel ilvl>64 warning notes Raw Bloodstone (no tier jump)",
+        jwlIlvlNote is not null && jwlIlvlNote.Contains("Raw Bloodstone") && !jwlIlvlNote.Contains("被迫升"));
 
     // L13: Rank 排除 IsRestart（三合一）唔當最抵基準，平底材唔會令保留現裝路線全標太貴
     var rKeep = new RouteOption("exalt-omen", "崇高+Omen", new[] { "exalted" }, 10, 5, "中", "保留現裝");

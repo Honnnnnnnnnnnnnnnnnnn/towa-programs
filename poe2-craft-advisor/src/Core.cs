@@ -315,6 +315,8 @@ internal sealed class CurrencyPrices // all in chaos equivalent, user-editable; 
     public double ForgemarkCrimsonIron, ForgemarkScarletHide, ForgemarkVermilionGold;
     public double ForgemarkSanguineIron, ForgemarkIncurableHide, ForgemarkAuricGold;
     public double ForgemarkSovereignIron, ForgemarkUndyingHide, ForgemarkEternalGold;
+    // v1.13.1 (0009 L11, Nene 覆核修正＋雙重核實): 稀有珠寶專用 Forgemark（無 ilvl 上限，無 Greater/Perfect 檔）
+    public double ForgemarkRawBloodstone;
     public double BaseItem; // one extra same-base item for 3-to-1 reforging
     public double DivineInChaos, ExaltedInChaos; // for converting listing prices
 }
