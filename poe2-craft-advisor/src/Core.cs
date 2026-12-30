@@ -689,15 +689,16 @@ internal static class Planner
                 if (calc is not null)
                 {
                     string extra = "";
-                    // Greater/Perfect floors change the pool; show their rates too.
-                    foreach (var (label, floor) in new[] { ("Greater 崇高石（最低詞綴等級 35）", 35), ("Perfect 崇高石（最低詞綴等級 50）", 50) })
-                    {
-                        if (ilvl < floor) continue;
-                        var alt = AffixDb.PoolProbability(s.ClassKey, ilvl, family,
-                            presentFamilies, openP, openS, lockSide, floor);
-                        if (alt is not null)
-                            extra += $"改用{label}：{FormatPct(alt.ProbPct)}（池 {alt.PoolFamilies} 個 family）。";
-                    }
+                    // Greater/Perfect floors change the pool; show their rates only on eligible gear (exclude jewel/waystone/tablet).
+                    if (RoutePlanner.AllowsTieredExalted(s.ClassKey))
+                        foreach (var (label, floor) in new[] { ("Greater 崇高石（最低詞綴等級 35）", 35), ("Perfect 崇高石（最低詞綴等級 50）", 50) })
+                        {
+                            if (ilvl < floor) continue;
+                            var alt = AffixDb.PoolProbability(s.ClassKey, ilvl, family,
+                                presentFamilies, openP, openS, lockSide, floor);
+                            if (alt is not null)
+                                extra += $"改用{label}：{FormatPct(alt.ProbPct)}（池 {alt.PoolFamilies} 個 family）。";
+                        }
                     string shortLine = calc.WeightsAvailable
                         ? $"池：{calc.Numerator:0.#}÷{calc.Denominator:0.#} 權重（{calc.PoolFamilies} family，排除 {calc.ExcludedFamilies.Count}）"
                         : $"池：{calc.Numerator:0.#}÷{calc.Denominator:0.#} family 等機率估計（排除 {calc.ExcludedFamilies.Count}）";
