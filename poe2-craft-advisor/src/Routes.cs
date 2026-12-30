@@ -104,11 +104,12 @@ internal static class RoutePlanner
                 present ?? s.PresentFamilies, s.OpenPrefix, s.OpenSuffix, lockSide, floor, only)?.ProbPct;
         }
 
-        if (s.Corrupted || s.Rarity is "Unique")
+        string rarity = ItemParser.NormalizeRarity(s.Rarity);
+        if (s.Corrupted || rarity == "Unique")
             return new RouteComparison { Summary = "件裝已汙染／Unique，冇路線可用，買成品或換底材。" };
 
         // ---- 崇高石路線（有空位先）----
-        if (open > 0 && s.Rarity == "Rare")
+        if (open > 0 && rarity == "Rare")
         {
             double omenCost = isPrefix ? prices.OmenSinistral : prices.OmenDextral;
             string omenId = isPrefix ? "omen-sinistral" : "omen-dextral";
@@ -161,7 +162,7 @@ internal static class RoutePlanner
         }
 
         // ---- 褻瀆 Desecrated（稀有、一件一條、有空位或滿位移除）----
-        if (s.Rarity == "Rare" && s.DesecratedCount == 0 && hasPool)
+        if (rarity == "Rare" && s.DesecratedCount == 0 && hasPool)
         {
             var normal = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
                 s.PresentFamilies, s.OpenPrefix, s.OpenSuffix, true);
@@ -206,22 +207,22 @@ internal static class RoutePlanner
         // ---- Essence 保底 ----
         if (family is not null && EssenceMap.TryGetValue(family, out var ess) && !s.HasEssenceMod)
         {
-            if (s.Rarity == "Magic" && ess.Greater.Length > 0)
+            if (rarity == "Magic" && ess.Greater.Length > 0)
                 routes.Add(new("essence-greater", ess.Greater, new[] { "essence-greater" },
                     100, Cost(prices.Essence), "保底必中；用咗一件唯一 Essence 位",
                     "魔法→稀有同時保底目標詞，成功率 100%。一件只可一條 Essence 詞。"));
-            if (s.Rarity == "Rare" && ess.Perfect is not null)
+            if (rarity == "Rare" && ess.Perfect is not null)
                 routes.Add(new("essence-perfect", ess.Perfect, new[] { "essence-perfect" },
                     100, Cost(prices.PerfectEssence),
                     "保底必中但隨機移除一條現有詞（配 Crystallisation Omen 指定移除邊）；用咗 Essence 位",
                     "稀有裝移除一條再加保底詞。" + ess.PerfectNote));
-            else if (s.Rarity == "Rare" && ess.Perfect is null && ess.PerfectNote.Length > 0)
+            else if (rarity == "Rare" && ess.Perfect is null && ess.PerfectNote.Length > 0)
                 routes.Add(new("essence-perfect-na", "Perfect Essence（唔啱呢個目標）", new[] { "essence-perfect" },
                     null, null, "唔建議", ess.PerfectNote + "，所以唔列入成功率比較。"));
         }
 
-        // ---- 重鑄標記 Forgemark（聯盟 Reforging Bench，換走一條垃圾詞）----
-        if (s.Rarity == "Rare" && !s.HasFractured && hasPool)
+        // ---- 重鑄標記 Forgemark（聯盟 Reforging Bench，換走一條垃圾詞；珠寶唔適用）----
+        if (rarity == "Rare" && !s.HasFractured && hasPool && !s.ClassKey.StartsWith("jewel"))
         {
             // 假設換走同邊一條非目標垃圾詞：佢嘅 family 回到池，其他已有詞排除
             var presentSide = s.PresentFamilies
@@ -263,7 +264,7 @@ internal static class RoutePlanner
         }
 
         // ---- 混沌石（滿位換詞）----
-        if (s.Rarity == "Rare" && open <= 0 && s.TotalMods > 0)
+        if (rarity == "Rare" && open <= 0 && s.TotalMods > 0)
         {
             int sideMods = isPrefix ? s.PrefixMods : s.SuffixMods;
             var poolProb = PoolProb(true) ?? fallbackProbPct;
@@ -276,13 +277,13 @@ internal static class RoutePlanner
         }
 
         // ---- 三合一重鑄 Forgemaster's Bench ----
-        if (s.Rarity is "Rare" or "Magic" && hasPool)
+        if (rarity is "Rare" or "Magic" && hasPool)
         {
             var normal = AffixDb.PoolProbability(s.ClassKey, s.ItemLevel!.Value, family!,
                 Array.Empty<string>(), 1, 1, true);
             if (normal is not null)
             {
-                int draws = s.Rarity == "Rare" ? 3 : 1;
+                int draws = rarity == "Rare" ? 3 : 1;
                 routes.Add(new("reforge-bench", "三合一重鑄 Forgemaster's Bench（3 件同底材同稀有度）",
                     new[] { "regal" }, ReforgeBenchHitPct(normal.PoolFamilies, draws),
                     prices.BaseItem > 0 ? prices.BaseItem * 2 : null,
@@ -293,7 +294,7 @@ internal static class RoutePlanner
 
         // ---- 破裂鎖詞（保護路線，唔係攞新詞）----
         int fracturable = s.TotalMods - s.DesecratedCount;
-        if (s.Rarity == "Rare" && !s.HasFractured && fracturable >= 4)
+        if (rarity == "Rare" && !s.HasFractured && fracturable >= 4)
             routes.Add(new("fracturing", "Fracturing Orb 鎖一條現有好詞（保護路線）",
                 new[] { "fracturing" }, null, Cost(prices.Fracturing),
                 $"隨機鎖 {fracturable} 條可破裂詞入面一條（鎖中指定嗰條 {Planner.FormatPct(100.0 / fracturable)}），鎖錯冇得救；褻瀆詞唔計唔鎖得",
@@ -371,7 +372,9 @@ internal static class RoutePlanner
         double? cheapestFinishedChaos = null)
     {
         var scored = routes.Where(r => r.SuccessPct is > 0).ToList();
-        var priced = scored.Where(r => r.CostPerPercent is not null).ToList();
+        // v1.13 (0009 L13): 毀裝重做路線（IsRestart）唔計入保留現裝路線嘅最抵基準，
+        // 避免平底材令所有保留現裝路線全部被標太貴而無首選。
+        var priced = scored.Where(r => !r.IsRestart && r.CostPerPercent is not null).ToList();
         double? bestCpp = priced.Count > 0 ? priced.Min(r => r.CostPerPercent!.Value) : null;
 
         foreach (var r in routes)
@@ -386,13 +389,13 @@ internal static class RoutePlanner
                 r.TooExpensive = true;
                 notes.Add($"太貴，唔建議用：預期成本約 {exp:0.#} chaos，貴過成品價 {fin:0.#} chaos（{exp / fin:0.#} 倍），直接買成品抵啲");
             }
-            if (bestCpp is { } b && r.CostPerPercent is { } cpp && cpp > b * TooExpensiveMultiple)
+            if (!r.IsRestart && bestCpp is { } b && r.CostPerPercent is { } cpp && cpp > b * TooExpensiveMultiple)
             {
                 r.TooExpensive = true;
                 notes.Add($"太貴，唔建議用：每1%成功率成本係最抵路線 {cpp / b:0.#} 倍（閾值 {TooExpensiveMultiple:0} 倍），成功率提升唔成比例");
             }
             if (!r.TooExpensive)
-                notes.Add(bestCpp is { } bb && r.CostPerPercent is { } c2
+                notes.Add(!r.IsRestart && bestCpp is { } bb && r.CostPerPercent is { } c2
                     ? $"成本備注：每1%成功率約 {c2:0.###} chaos（最抵路線 {bb:0.###}），預期成本約 {r.ExpectedCostChaos:0.#} chaos，成本合理範圍"
                     : $"成本備注：預期成本約 {r.ExpectedCostChaos:0.#} chaos");
             r.CostNote = "備注：" + string.Join("；", notes) + "。";

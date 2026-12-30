@@ -22,9 +22,11 @@ internal sealed class ItemInfo
         && (m.Header.Contains("Prefix") || m.Header.Contains("前綴")));
     public int DesecratedSuffixCount => Mods.Count(m => m.Kind == "Desecrated"
         && (m.Header.Contains("Suffix") || m.Header.Contains("後綴")));
-    public bool HasFractured => Mods.Any(m => m.Header.Contains("Fractured") || m.Header.Contains("破裂"));
+    public bool HasFractured => Mods.Any(m => m.Header.Contains("Fractured") || m.Header.Contains("破裂")
+        || m.Text.Contains("(fractured)", StringComparison.OrdinalIgnoreCase) || m.Text.Contains("(破裂)"));
     public bool HasEssenceMod => Mods.Any(m => m.Header.Contains("Essence") || m.Header.Contains("精髓")
-        || m.Header.Contains("Crafted") || m.Header.Contains("工藝"));
+        || m.Header.Contains("Crafted") || m.Header.Contains("工藝")
+        || m.Text.Contains("(crafted)", StringComparison.OrdinalIgnoreCase));
     public bool HasSideInfo => Mods.Any(m => m.Kind is "Prefix" or "Suffix");
     public (int maxP, int maxS) SlotCaps() =>
         (ItemClass.Contains("Jewel") || ItemClass.Contains("珠寶")) && Rarity is "Rare" or "稀有" ? (2, 2)
@@ -40,12 +42,37 @@ internal static class ItemParser
 {
     private static readonly Regex TierRe = new(@"\(Tier:\s*(\d+)\)|\(階級[:：]\s*(\d+)\)", RegexOptions.Compiled);
 
+    /// <summary>v1.13 (0009 L2): 統一稀有度（EN/繁中）。「普通」白裝以前冇轉做 Normal，計劃會跳過蛻變/增幅/富豪。</summary>
+    public static string NormalizeRarity(string rarity) => rarity.Trim() switch
+    {
+        "Normal" or "普通" => "Normal",
+        "Magic" or "魔法" => "Magic",
+        "Rare" or "稀有" => "Rare",
+        "Unique" or "傳奇" or "獨特" => "Unique",
+        "" => "Rare",
+        var r => r,
+    };
+
+    /// <summary>v1.13 (0009 L7): 行尾內嵌標記（普通 Ctrl+C 冇 {header} 時用）。</summary>
+    private static string? InlineKind(string line)
+    {
+        string l = line.ToLowerInvariant();
+        if (l.EndsWith("(implicit)") || line.EndsWith("(固有)")) return "Implicit";
+        if (l.EndsWith("(rune)") || line.EndsWith("(符文)")) return "Rune";
+        if (l.EndsWith("(enchant)") || line.EndsWith("(附魔)")) return "Enchant";
+        if (l.EndsWith("(desecrated)") || line.EndsWith("(褻瀆)")) return "Desecrated";
+        return null;
+    }
+
     public static ItemInfo Parse(string text)
     {
         var item = new ItemInfo();
         var lines = text.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).ToList();
         string kind = "Explicit", header = "";
         int? tier = null;
+        bool pendingHeader = false;   // a {header} is waiting for its first stat line
+        int continueIdx = -1;         // index of the header-tagged mod that further lines belong to
+        bool inRequirements = false;
         var nameLines = new List<string>();
         bool pastHeader = false;
 
@@ -57,7 +84,11 @@ internal static class ItemParser
             if (line.StartsWith("Rarity:") || line.StartsWith("稀有度"))
             { item.Rarity = line.Split(new[]{':','：'},2).Last().Trim(); pastHeader = true; continue; }
             if (line.StartsWith("--------"))
-            { if (nameLines.Count > 0 && item.Name.Length == 0) AssignName(item, nameLines); continue; }
+            {
+                if (nameLines.Count > 0 && item.Name.Length == 0) AssignName(item, nameLines);
+                continueIdx = -1; inRequirements = false;
+                continue;
+            }
             if (line.StartsWith("Item Level:") || line.StartsWith("物品等級"))
             { if (int.TryParse(Regex.Match(line, @"\d+").Value, out int il)) item.ItemLevel = il; continue; }
             if (line is "Corrupted" or "已汙染" or "已污染") { item.Corrupted = true; continue; }
@@ -73,31 +104,53 @@ internal static class ItemParser
                      : "Explicit";
                 var m = TierRe.Match(header);
                 tier = m.Success ? int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value) : null;
+                pendingHeader = true; continueIdx = -1;
                 continue;
             }
-            CaptureRequirements(item, line);
+            if (line.StartsWith("Requirements") || line.StartsWith("Requires") || line.StartsWith("需求"))
+                inRequirements = true;
+            if (inRequirements || IsRequirementLine(line)) CaptureRequirements(item, line);
             if (IsPropertyOrMeta(line)) continue;
+            // Reminder text such as "(Fractured modifiers cannot be changed)" is not a modifier.
+            if (line.StartsWith("(") && line.EndsWith(")")) continue;
             if (item.Name.Length == 0 && pastHeader && nameLines.Count < 2
-                && !line.Contains(':') && !line.Contains('：') && item.Mods.Count == 0)
+                && !line.Contains(':') && !line.Contains('：') && item.Mods.Count == 0 && !pendingHeader)
             { nameLines.Add(line); continue; }
+            if (!pendingHeader && continueIdx >= 0)
+            {
+                // Hybrid modifier: second stat line under the same {header} = same modifier.
+                var prev = item.Mods[continueIdx];
+                item.Mods[continueIdx] = prev with { Text = prev.Text + " / " + line };
+                continue;
+            }
+            if (!pendingHeader && InlineKind(line) is { } ik) { kind = ik; }
             item.Mods.Add(new ModLine(kind, header, line, tier));
+            continueIdx = pendingHeader ? item.Mods.Count - 1 : -1;
+            pendingHeader = false;
             header = ""; tier = null; kind = "Explicit";
         }
         if (item.Name.Length == 0) AssignName(item, nameLines);
         return item;
     }
 
+    private static bool IsRequirementLine(string line) =>
+        line.StartsWith("Str:") || line.StartsWith("Dex:") || line.StartsWith("Int:")
+        || line.StartsWith("Strength:") || line.StartsWith("Dexterity:") || line.StartsWith("Intelligence:")
+        || line.StartsWith("力量:") || line.StartsWith("力量：") || line.StartsWith("敏捷:") || line.StartsWith("敏捷：")
+        || line.StartsWith("智慧:") || line.StartsWith("智慧：");
+
     private static void CaptureRequirements(ItemInfo item, string line)
     {
-        // EN: "Str: 67" / "67 Str" ; TC: "需求: 等級 54, 67 力量"
+        // EN: "Str: 67" / "67 Str" ; TC: "需求: 等級 54, 67 力量" / "力量: 67"
+        // v1.13: only called for requirement lines, never for modifier lines.
         foreach (var (re, set) in new (string, Action<int>)[]
         {
             (@"(\d+)\s*(?:Str|Strength|力量)", v => item.ReqStr = v),
-            (@"(?:Str|Strength)[:：]\s*(\d+)", v => item.ReqStr = v),
+            (@"(?:Str|Strength|力量)[:：]\s*(\d+)", v => item.ReqStr = v),
             (@"(\d+)\s*(?:Dex|Dexterity|敏捷)", v => item.ReqDex = v),
-            (@"(?:Dex|Dexterity)[:：]\s*(\d+)", v => item.ReqDex = v),
+            (@"(?:Dex|Dexterity|敏捷)[:：]\s*(\d+)", v => item.ReqDex = v),
             (@"(\d+)\s*(?:Int|Intelligence|智慧)", v => item.ReqInt = v),
-            (@"(?:Int|Intelligence)[:：]\s*(\d+)", v => item.ReqInt = v),
+            (@"(?:Int|Intelligence|智慧)[:：]\s*(\d+)", v => item.ReqInt = v),
         })
         {
             var m = Regex.Match(line, re);
@@ -117,14 +170,24 @@ internal static class ItemParser
         || line.StartsWith("Chaos Damage:") || line.Contains("Critical") && line.Contains("Chance:")
         || line.StartsWith("Attacks per Second:") || line.StartsWith("Armour:")
         || line.StartsWith("Evasion Rating:") || line.StartsWith("Energy Shield:")
+        || line.StartsWith("物理傷害:") || line.StartsWith("物理傷害：")
+        || line.StartsWith("元素傷害:") || line.StartsWith("元素傷害：")
+        || line.StartsWith("混沌傷害:") || line.StartsWith("混沌傷害：")
+        || line.StartsWith("暴擊率:") || line.StartsWith("暴擊率：")
+        || line.StartsWith("每秒攻擊次數:") || line.StartsWith("每秒攻擊次數：")
         || line.StartsWith("護甲值") || line.StartsWith("閃避值") || line.StartsWith("能量護盾")
-        || line.StartsWith("格擋") || line.StartsWith("精神:")
+        || line.StartsWith("格擋") || line.StartsWith("精神:") || line.StartsWith("精魂:") || line.StartsWith("精魂：")
         || line.StartsWith("Ward:") || line.StartsWith("Block chance:") || line.StartsWith("Spirit:")
         || line.StartsWith("Requires:") || line.StartsWith("Requirements:") || line.StartsWith("需求")
-        || line.StartsWith("Level:") || line.StartsWith("Str:") || line.StartsWith("Dex:") || line.StartsWith("Int:")
+        || line.StartsWith("Level:") || line.StartsWith("等級:") || line.StartsWith("等級：")
+        || line.StartsWith("Str:") || line.StartsWith("Dex:") || line.StartsWith("Int:")
         || line.StartsWith("Strength:") || line.StartsWith("Dexterity:") || line.StartsWith("Intelligence:")
+        || line.StartsWith("力量:") || line.StartsWith("力量：")
+        || line.StartsWith("敏捷:") || line.StartsWith("敏捷：")
+        || line.StartsWith("智慧:") || line.StartsWith("智慧：")
         || line.StartsWith("Sockets:") || line.StartsWith("插槽")
         || line.StartsWith("Note:") || line.StartsWith("Mirrored") || line.StartsWith("Unidentified")
+        || line.StartsWith("已鏡像") || line.StartsWith("未鑑定")
         || line.StartsWith("Waystone") || line.StartsWith("Map Level");
 }
 
@@ -142,19 +205,19 @@ internal static class Catalog
         new("% 護甲 increased Armour", "Prefix", new[]{"increased Armour","護甲提高","% 護甲值"}, "", 8, ""),
         new("Flat 護甲/閃避/ES", "Prefix", new[]{"to Armour","to Evasion","to maximum Energy Shield"}, "", 8, ""),
         new("移動速度 Movement Speed", "Prefix", new[]{"Movement Speed","移動速度"}, "", 6, "鞋核心"),
-        new("精神 Spirit", "Prefix", new[]{"to Spirit","精神"}, "", 6, "項鍊/胸甲"),
+        new("精魂／精神 Spirit", "Prefix", new[]{"to Spirit","精魂","精神"}, "", 6, "項鍊/胸甲"),
         new("火抗 Fire Resistance", "Suffix", new[]{"Fire Resistance","火焰抗性"}, "explicit.stat_3372524247", 8, ""),
         new("冰抗 Cold Resistance", "Suffix", new[]{"Cold Resistance","冰冷抗性"}, "explicit.stat_4220027924", 8, ""),
         new("電抗 Lightning Resistance", "Suffix", new[]{"Lightning Resistance","閃電抗性"}, "explicit.stat_1671376347", 8, ""),
         new("混沌抗 Chaos Resistance", "Suffix", new[]{"Chaos Resistance","混沌抗性"}, "", 4, "稀有後綴"),
-        new("全元素抗 All Elemental Resistances", "Suffix", new[]{"all Elemental Resistances","所有元素抗性"}, "", 3, "好貴，機率低"),
+        new("全元素抗 All Elemental Resistances", "Suffix", new[]{"all Elemental Resistances","所有元素抗性","全元素抗性"}, "", 3, "好貴，機率低"),
         new("攻擊速度 Attack Speed", "Suffix", new[]{"increased Attack Speed","攻擊速度"}, "explicit.stat_681332047", 6, ""),
         new("+近戰技能等級 Melee Skill Levels", "Suffix", new[]{"Level of all Melee Skills","近戰技能等級","近戰技能的等級"}, "explicit.stat_9187492", 4, "武器/項鍊/手套"),
         new("力量 Strength", "Suffix", new[]{"to Strength","力量"}, "", 8, ""),
         new("敏捷 Dexterity", "Suffix", new[]{"to Dexterity","敏捷"}, "", 8, ""),
         new("智慧 Intelligence", "Suffix", new[]{"to Intelligence","智慧"}, "", 8, ""),
         new("暴擊傷害 Critical Damage Bonus", "Suffix", new[]{"Critical Damage Bonus","暴擊傷害"}, "", 6, ""),
-        new("生命偷取 Life Leech", "Suffix", new[]{"Leeched as Life","偷取"}, "", 5, ""),
+        new("生命偷取 Life Leech", "Suffix", new[]{"Leeched as Life","偷取生命","偷取"}, "", 5, ""),
     };
 
     /// <summary>v1.12 (F1): 只計明確詞綴（Prefix/Suffix/Explicit/Desecrated），排除底材自帶 Implicit、Rune、Enchant。</summary>
@@ -346,8 +409,6 @@ internal static class Planner
         "下限估計：未計滿位救援（無效石 Annulment／混沌石 Chaos／重做底材）、" +
         "Currency Exchange 嘅 Gold fee、可選步驟（褻瀆 Bone／神聖石 Divine）同材料買賣差價（spread）；實際通常更高。";
 
-    private static string rarity0(CraftState s) => s.Rarity.Trim();
-
     /// <summary>Percent with enough decimals for tiny joint probabilities (0.0144%).</summary>
     public static string FormatPct(double pct) => pct switch
     {
@@ -368,7 +429,8 @@ internal static class Planner
             r.Warnings.Add("件裝已汙染（Corrupted）：一般貨幣唔可以再改詞綴，唔好再投資，直接買成品或換底材。");
             return r;
         }
-        if (rarity0(s) is "Unique" or "傳奇" or "獨特")
+        string rarity = ItemParser.NormalizeRarity(s.Rarity);
+        if (rarity == "Unique")
         {
             r.Warnings.Add("件裝係 Unique（傳奇）：大部分做裝貨幣唔可以改佢嘅詞綴，唔好跟呢個計劃落貨幣。想改數值先查該 Unique 容許邊啲貨幣。");
             return r;
@@ -377,8 +439,8 @@ internal static class Planner
         // v1.10: families on the item (plus each target as the plan assumes it
         // hits) are excluded from later pools — mods never repeat.
         var presentFamilies = s.PresentFamilies.ToList();
+        int rareCap = s.ClassKey.StartsWith("jewel") ? 2 : 3;
         int openP = s.OpenPrefix, openS = s.OpenSuffix;
-        string rarity = s.Rarity;
 
         if (rarity == "Normal")
         {
@@ -441,6 +503,10 @@ internal static class Planner
             });
             r.TotalExpectedChaos += p.Regal;
             rarity = "Rare";
+            // v1.13 (0009 L1): Magic (1P/1S) 升 Rare 後上限變 3P/3S（珠寶 2P/2S），
+            // 唔再保留 Magic 嘅 0 空位而誤出無效石騰位步。
+            openP = Math.Max(openP, rareCap - 1);
+            openS = Math.Max(openS, rareCap - 1);
         }
 
         double cumulative = 1.0; bool anyModelled = false;
@@ -452,9 +518,11 @@ internal static class Planner
             double omenCost = isPrefix ? p.OmenSinistral : p.OmenDextral;
             if (open <= 0)
             {
-                double annulProb = s.TotalMods > 0 ? 100.0 / s.TotalMods : 0;
+                int inferredMods = Math.Max(0, rareCap - openP) + Math.Max(0, rareCap - openS);
+                int effectiveMods = Math.Max(s.TotalMods, Math.Max(1, inferredMods));
+                double annulProb = 100.0 / effectiveMods;
                 r.Steps.Add(new($"目標「{mod.Name}」：{(isPrefix ? "前綴" : "後綴")}已滿，要先騰位",
-                    $"用無效石 Annulment Orb 隨機移除 1 條詞綴，移除到唔想要嗰條嘅機率約 {annulProb:0.#}%（{s.TotalMods} 條入面中 1 條）。想指定移除邊邊：配 Omen of Sinistral/Dextral Annulment 只移除前綴/後綴。破裂（Fractured）詞唔會被移除；褻瀆詞要用 Omen of Light 先指定到。另一招係混沌石 + Omen of Whittling：移除最低詞綴等級嗰條再加新詞。",
+                    $"用無效石 Annulment Orb 隨機移除 1 條詞綴，移除到唔想要嗰條嘅機率約 {annulProb:0.#}%（{effectiveMods} 條入面中 1 條）。想指定移除邊邊：配 Omen of Sinistral/Dextral Annulment 只移除前綴/後綴。破裂（Fractured）詞唔會被移除；褻瀆詞要用 Omen of Light 先指定到。另一招係混沌石 + Omen of Whittling：移除最低詞綴等級嗰條再加新詞。",
                     annulProb, p.Annulment,
                     "Annul 移除錯目標詞：件裝價值大跌，停手評估——賣走止蝕通常好過再 Annul 賭。或者混沌石隨機移除一條再加一條新詞（唔係全洗）。", "annulment")
                 {
@@ -528,14 +596,14 @@ internal static class Planner
             if (isPrefix) openP--; else openS--;
         }
 
-        // v1.7: bone prices shown per item type (Preserved tier); step cost on the
-        // card is the Preserved Rib (the step icon). Optional: not in the total.
-        string boneCost = (p.BoneRib > 0 || p.BoneJawbone > 0 || p.BoneCollarbone > 0)
-            ? $"Bone 成本（Preserved 階，Ancient/Altered 階貴好多未計）：{PriceOrUncounted(p.BoneRib, "肋骨 Rib（防具）")}、{PriceOrUncounted(p.BoneJawbone, "顎骨 Jawbone（武器）")}、{PriceOrUncounted(p.BoneCollarbone, "鎖骨 Collarbone（飾物）")}；步驟卡顯示嘅係肋骨價。可選步驟，未計入總預期成本，揀啱類型嗰種再自己加。"
-            : "Bone 成本未計（查唔到 Bone 價／未填）：做褻瀆要另加對應 Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）嘅價，唔係免費。可選步驟，未計入總預期成本。";
+        // v1.13 (0009 L3): step cost uses slot-specific BonePrice when ClassKey is known (falls back to BoneRib).
+        double stepBoneCost = s.ClassKey.Length > 0 ? RoutePlanner.BonePrice(s.ClassKey, p) : p.BoneRib;
+        string boneCost = (p.BoneRib > 0 || p.BoneJawbone > 0 || p.BoneCollarbone > 0 || p.BoneCranium > 0)
+            ? $"Bone 成本（Preserved 階，Ancient/Altered 階貴好多未計）：{PriceOrUncounted(p.BoneRib, "肋骨 Rib（防具）")}、{PriceOrUncounted(p.BoneJawbone, "顎骨 Jawbone（武器）")}、{PriceOrUncounted(p.BoneCollarbone, "鎖骨 Collarbone（飾物）")}（腰帶同用鎖骨）、{PriceOrUncounted(p.BoneCranium, "頭骨 Cranium（珠寶）")}。可選步驟，未計入總預期成本，揀啱類型嗰種再自己加。"
+            : "Bone 成本未計（查唔到 Bone 價／未填）：做褻瀆要另加對應 Bone（武器 Jawbone、防具 Rib、飾物/腰帶 Collarbone、珠寶 Cranium）嘅價，唔係免費。可選步驟，未計入總預期成本。";
         r.Steps.Add(new("進階選項：褻瀆 Desecrated / 破裂 Fracturing（可選）",
-            "Bone（武器 Jawbone、防具 Rib、飾物 Collarbone）可加一條褻瀆詞，喺 Well of Souls 三揀一 reveal；一件裝只可有一條褻瀆詞，滿詞時會先隨機移除一條。Fracturing Orb 可鎖定一條詞（1.0 規則：稀有裝至少 4 條可破裂詞，褻瀆詞唔計），鎖啱核心詞之後再洗其他詞就安全好多，但鎖錯就冇得救，貴嘢先考慮。" + boneCost,
-            null, p.BoneRib,
+            "Bone（武器 Jawbone、防具 Rib、飾物/腰帶 Collarbone、珠寶 Cranium）可加一條褻瀆詞，喺 Well of Souls 三揀一 reveal；一件裝只可有一條褻瀆詞，滿詞時會先隨機移除一條。Fracturing Orb 可鎖定一條詞（1.0 規則：稀有裝至少 4 條可破裂詞，褻瀆詞唔計），鎖啱核心詞之後再洗其他詞就安全好多，但鎖錯就冇得救，貴嘢先考慮。" + boneCost,
+            null, stepBoneCost,
             "褻瀆 reveal 三個都唔啱：揀最唔差嗰個，或者 Omen of Light + 無效石只移除褻瀆詞再試。", "desecrated", true)
         {
             FailOptions =
@@ -620,18 +688,23 @@ internal static class Planner
     {
         var rng = new Random(seed);
         var costs = new double[trials];
-        double baseCost = s.Rarity switch
+        string rarity = ItemParser.NormalizeRarity(s.Rarity);
+        double baseCost = rarity switch
         {
             "Normal" => p.Transmutation + p.Augmentation + p.Regal,
             "Magic" => (s.TotalMods < 2 ? p.Augmentation : 0) + p.Regal,
             _ => 0,
         };
+        // v1.13 (0009 L1): keep SimulateCost slot expansion identical to Build().
+        int rareCap = s.ClassKey.StartsWith("jewel") ? 2 : 3;
+        int startOpenP = rarity is "Normal" or "Magic" ? Math.Max(s.OpenPrefix, rareCap - 1) : s.OpenPrefix;
+        int startOpenS = rarity is "Normal" or "Magic" ? Math.Max(s.OpenSuffix, rareCap - 1) : s.OpenSuffix;
         // v1.10: per-target probabilities follow the shrinking pool (each hit
         // family leaves), same sequence the plan uses.
         var seqProbs = new List<double>();
         {
             var present = s.PresentFamilies.ToList();
-            int oP = s.OpenPrefix, oS = s.OpenSuffix;
+            int oP = startOpenP, oS = startOpenS;
             foreach (var (mod, prob) in targets)
             {
                 bool isP = mod.Side == "Prefix";
@@ -646,7 +719,7 @@ internal static class Planner
         for (int t = 0; t < trials; t++)
         {
             double cost = baseCost;
-            int openP = s.OpenPrefix, openS = s.OpenSuffix;
+            int openP = startOpenP, openS = startOpenS;
             int ti = 0;
             foreach (var (mod, _) in targets)
             {

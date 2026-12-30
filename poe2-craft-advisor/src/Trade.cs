@@ -18,7 +18,7 @@ internal static class TradeChecker
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     static TradeChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.8 (personal price check)");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.13 (personal price check)");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 
@@ -28,8 +28,8 @@ internal static class TradeChecker
     {
         var result = new TradeResult();
         var filters = string.Join(",", statIds.Where(s => s.Length > 0)
-            .Select(s => $"{{\"id\":\"{s}\",\"value\":{{\"min\":1}},\"disabled\":false}}"));
-        string typePart = baseType.Length > 0 ? $"\"type\":\"{Escape(baseType)}\"," : "";
+            .Select(s => $"{{\"id\":{JsonSerializer.Serialize(s)},\"value\":{{\"min\":1}},\"disabled\":false}}"));
+        string typePart = baseType.Length > 0 ? $"\"type\":{JsonSerializer.Serialize(baseType)}," : "";
         string query = "{\"query\":{\"status\":{\"option\":\"securable\"}," + typePart +
             "\"stats\":[{\"type\":\"and\",\"filters\":[" + filters + "]}]}," +
             "\"sort\":{\"price\":\"asc\"}}";
@@ -102,8 +102,6 @@ internal static class TradeChecker
         "exalted" => p.ExaltedInChaos > 0 ? l.Amount * p.ExaltedInChaos : null,
         _ => null,
     };
-
-    private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
 }
 
 // ---------- Auto material prices ----------
@@ -111,7 +109,7 @@ internal static class TradeChecker
 // instant buyout (official trade2 securable search returns 0 for orbs, verified
 // 2026-12-29; exchange endpoint requires auth). poe.ninja exchange overview is
 // built from GGG's public Currency Exchange data, so material prices come from
-// there (4 GETs: Currency/Ritual/Essences/Abyss), labelled with source + time in UI.
+// there (5 GETs: Currency/Ritual/Essences/Abyss/Forgemarks), labelled with source + time in UI.
 // Finished items still use official trade2 instant buyout (securable) above.
 // v1.7: poe.ninja primaryValue is a single reference price built from GGG's
 // Currency Exchange history (poe.ninja/docs/api, checked 2026-12-29); the feed
@@ -126,6 +124,12 @@ internal sealed class MaterialPriceResult
 
 internal static class MaterialPrices
 {
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
+    static MaterialPrices()
+    {
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.13 (personal price check)");
+    }
+
     // material id -> (poe.ninja category, poe.ninja line id)
     public static readonly (string Id, string Category, string NinjaId)[] Map =
     {
@@ -190,7 +194,10 @@ internal static class MaterialPrices
     {
         var map = new Dictionary<string, double>();
         if (chaosPerDivine <= 0) return map;
-        var byId = lines.ToDictionary(l => l.ninjaId, l => l.primaryValueDivine);
+        // v1.13 (0009 L14): tolerate duplicate ninjaIds across categories without throwing ArgumentException.
+        var byId = new Dictionary<string, double>();
+        foreach (var (ninjaId, val) in lines)
+            if (ninjaId.Length > 0 && val > 0) byId[ninjaId] = val;
         foreach (var (id, _, ninjaId) in Map)
             if (byId.TryGetValue(ninjaId, out var v) && v > 0)
                 map[id] = v * chaosPerDivine;
@@ -200,8 +207,6 @@ internal static class MaterialPrices
     public static async Task<MaterialPriceResult> FetchAsync(string league)
     {
         var result = new MaterialPriceResult { FetchedAt = DateTimeOffset.Now };
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("PoE2CraftAdvisor/1.12 (personal price check)");
         var allLines = new List<(string, double)>();
         double chaosPerDivine = 0;
         try
@@ -210,7 +215,7 @@ internal static class MaterialPrices
             {
                 string url = "https://poe.ninja/poe2/api/economy/exchange/current/overview" +
                     $"?league={Uri.EscapeDataString(league)}&type={category}";
-                using var resp = await http.GetAsync(url);
+                using var resp = await Http.GetAsync(url);
                 if ((int)resp.StatusCode == 429)
                 { result.Error = "材料價查詢被限流（429），停一停，隔陣再查；手動填價照用。"; return result; }
                 if (!resp.IsSuccessStatusCode)

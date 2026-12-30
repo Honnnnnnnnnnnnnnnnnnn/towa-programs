@@ -197,13 +197,23 @@ internal static class AffixDb
         "Strength" => Has(text, "點力量", "to Strength") || CoreText(text) == "力量",
         "Dexterity" => Has(text, "點敏捷", "to Dexterity") || CoreText(text) == "敏捷",
         "Intelligence" => Has(text, "點智慧", "to Intelligence") || CoreText(text) == "智慧",
-        "IncreasedLife" => Has(text, "最大生命", "maximum Life"),
-        "IncreasedMana" => Has(text, "最大魔力", "maximum Mana"),
+        "IncreasedLife" => Has(text, "最大生命", "maximum Life")
+            && !Has(text, "護甲", "閃避", "能量護盾", "Armour", "Evasion", "Energy Shield"),
+        "IncreasedMana" => Has(text, "最大魔力", "maximum Mana")
+            && !Has(text, "護甲", "閃避", "能量護盾", "Armour", "Evasion", "Energy Shield"),
+        "BaseSpirit" => Has(text, "精魂", "精神", "to Spirit"),
         "FireResistance" => Has(text, "火焰抗性", "Fire Resistance"),
         "ColdResistance" => Has(text, "冰冷抗性", "Cold Resistance"),
         "LightningResistance" => Has(text, "閃電抗性", "Lightning Resistance"),
         "ChaosResistance" => Has(text, "混沌抗性", "Chaos Resistance"),
-        "IncreasedAttackSpeed" => Has(text, "攻擊速度", "Attack Speed"),
+        "AllResistances" => Has(text, "全元素抗性", "所有元素抗性", "all Elemental Resistances")
+            && !Has(text, "召喚物", "Minion"),
+        "IncreasedAttackSpeed" => Has(text, "攻擊速度", "Attack Speed")
+            && !Has(text, "召喚物", "Minion"),
+        "IncreasedCastSpeed" => Has(text, "施法速度", "Cast Speed")
+            && !Has(text, "召喚物", "Minion", "印記", "Mark"),
+        "LifeLeech" => Has(text, "偷取生命", "Leeched as Life", "as Life")
+            && !Has(text, "魔力", "Mana"),
         "MovementSpeed" => Has(text, "移動速度", "Movement Speed"),
         _ => false,
     };
@@ -215,17 +225,21 @@ internal static class AffixDb
         ("Prefix", "PhysicalDamage"),
         ("Prefix", "IncreasedLife"),
         ("Prefix", "IncreasedMana"),
+        ("Prefix", "BaseSpirit"),
         ("Prefix", "MovementSpeed"),
         ("Suffix", "IncreaseSocketedGemLevel"),
         ("Suffix", "IncreasedAccuracy"),
         ("Suffix", "Strength"),
         ("Suffix", "Dexterity"),
         ("Suffix", "Intelligence"),
+        ("Suffix", "AllResistances"),
         ("Suffix", "FireResistance"),
         ("Suffix", "ColdResistance"),
         ("Suffix", "LightningResistance"),
         ("Suffix", "ChaosResistance"),
         ("Suffix", "IncreasedAttackSpeed"),
+        ("Suffix", "IncreasedCastSpeed"),
+        ("Suffix", "LifeLeech"),
     };
 
     /// <summary>v1.12.1: 手動模式無 ClassKey 時，按同邊常見 alias 反推 family。</summary>
@@ -249,13 +263,18 @@ internal static class AffixDb
         return MatchKnownFamily(side, modText);
     }
 
-    /// <summary>Families already on a parsed item (recognisable ones only).</summary>
+    /// <summary>Families already on a parsed item (recognisable ones only, incl. Desecrated Prefix/Suffix).</summary>
     public static List<string> FamiliesOnItem(string classKey, ItemInfo item)
     {
         var result = new List<string>();
-        foreach (var m in item.Mods.Where(m => m.Kind is "Prefix" or "Suffix"))
+        foreach (var m in item.Mods)
         {
-            string? fam = MatchFamily(classKey, m.Kind, m.Text);
+            string? side = m.Kind is "Prefix" or "Suffix" ? m.Kind
+                : m.Kind == "Desecrated" && (m.Header.Contains("Prefix") || m.Header.Contains("前綴")) ? "Prefix"
+                : m.Kind == "Desecrated" && (m.Header.Contains("Suffix") || m.Header.Contains("後綴")) ? "Suffix"
+                : null;
+            if (side is null) continue;
+            string? fam = MatchFamily(classKey, side, m.Text);
             if (fam is not null && !result.Contains(fam)) result.Add(fam);
         }
         return result;
@@ -410,12 +429,25 @@ internal static class AffixDb
         string unit;
         if (weighted)
         {
-            unit = "權重";
             denominator = pool.Sum(x => x.Tiers.Where(t => t.Weight > 1).Sum(t => t.Weight));
             numerator = targetBlocked ? 0
                 : targetTiers.Where(t => t.Weight > 1).Sum(t => t.Weight);
-            if (denominator > 0 && !targetBlocked)
-                bestTierProb = targetTiers[0].Weight / denominator * 100.0;
+            // v1.13 (0009 L5): 部分有權重類別入面有個別 family 喺 poe2db 缺權重（weight==1 標記，
+            // 例 rings/amulets 施法速度、gloves 暴擊率）；以前 numerator=0 會誤報 0%（1000 次崇高），
+            // 改回退去等機率 family 估計並註明。
+            if (!targetBlocked && numerator <= 0 && targetTiers.Count > 0 && pool.Count > 0)
+            {
+                weighted = false;
+                unit = "family（呢條詞缺權重，改等機率估計）";
+                denominator = pool.Count;
+                numerator = 1;
+            }
+            else
+            {
+                unit = "權重";
+                if (denominator > 0 && !targetBlocked && targetTiers[0].Weight > 1)
+                    bestTierProb = targetTiers[0].Weight / denominator * 100.0;
+            }
         }
         else
         {
@@ -433,8 +465,10 @@ internal static class AffixDb
             (minModLevel > 0 ? $"；最低詞綴等級 {minModLevel} 過濾低階 Tier" : "") +
             $"。公式：目標{unit} {numerator:0.#} ÷ 池總{unit} {denominator:0.#} = {prob:0.##}%" +
             (weighted
-                ? $"（poe2db 權重）；其中最高 {bestLabel} 佔 {bestTierProb:0.##}%"
-                : $"（poe2db 冇呢類權重，假設每個 family 等機率，係估計值；family 內 Tier 分佈未知，最高 {bestLabel} 機率分唔到）") +
+                ? (bestTierProb is { } btp
+                    ? $"（poe2db 權重）；其中最高 {bestLabel} 佔 {btp:0.##}%"
+                    : $"（poe2db 權重；最高 {bestLabel} 權重缺資料）")
+                : $"（poe2db 冇呢條詞／呢類權重，假設每個 family 等機率，係估計值；family 內 Tier 分佈未知，最高 {bestLabel} 機率分唔到）") +
             (targetBlocked ? "。⚠ 目標 family 已經喺件裝上面，唔會再出，成功率 0%" : "") + "。";
         return new PoolCalc(prob, bestTierProb, bestLabel, numerator, denominator, unit,
             pool.Count, excluded, weighted, detail);

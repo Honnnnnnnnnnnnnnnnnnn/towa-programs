@@ -910,5 +910,179 @@ foreach (var (label, tcInput) in new[]
     Check("v1121 (c) bare 99 without target has label", txtNone != "99" && txtNone.Contains("99") && fmNone == "");
 }
 
+// ---------- v1.13.0 (任務 0009)：全面程式碼與邏輯檢核修復回歸 ----------
+{
+    // L1: Normal / Magic 2-mod 升 Rare 擴展空位，唔再誤出無效石騰位步
+    var pL1 = new CurrencyPrices { Transmutation = 0.05, Augmentation = 0.05, Regal = 0.5, Exalted = 1, OmenSinistral = 2, OmenDextral = 2, Annulment = 10 };
+    var tLife = CraftTarget.From(Catalog.Targets[0]);
+    var tFire = CraftTarget.From(Catalog.Targets.First(t => t.Name.Contains("火抗")));
+    var magic2Plan = Planner.Build(
+        new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 0, TotalMods = 2 },
+        new List<(CraftTarget, double)> { (tLife, 10), (tFire, 10) }, pL1);
+    Check("v113 L1 magic 2-mod->rare no bogus annul", !magic2Plan.Steps.Any(st => st.MaterialId == "annulment"));
+    Check("v113 L1 magic 2-mod->rare has regal + 2 exalts", magic2Plan.Steps.Any(st => st.MaterialId == "regal")
+        && magic2Plan.Steps.Count(st => st.MaterialId is "omen-sinistral" or "omen-dextral" or "exalted") == 2);
+    var norm0Plan = Planner.Build(
+        new CraftState { Rarity = "Normal", OpenPrefix = 0, OpenSuffix = 0, TotalMods = 0 },
+        new List<(CraftTarget, double)> { (tLife, 10) }, pL1);
+    Check("v113 L1 normal 0-mod->rare no bogus annul", !norm0Plan.Steps.Any(st => st.MaterialId == "annulment"));
+    var (_, _, simMagicMean) = Planner.SimulateCost(
+        new CraftState { Rarity = "Magic", OpenPrefix = 0, OpenSuffix = 0, TotalMods = 2 },
+        new List<(CraftTarget, double)> { (tLife, 100) }, pL1, trials: 1000);
+    // Regal(0.5) + 1*(Exalt 1 + Sinistral 2) = 3.5 (no bogus Annulment 10)
+    Check("v113 L1 simulate magic->rare matches build (no annul)", Math.Abs(simMagicMean - 3.5) < 0.05);
+
+    // L2: 繁中白裝「普通」正規化 + 滿位 TotalMods=0 時 Annul 機率唔會係 0%
+    Check("v113 L2 normalize TC 普通 -> Normal", ItemParser.NormalizeRarity("普通") == "Normal");
+    var tcNormalItem = ItemParser.Parse("物品類別: 胸甲\n稀有度: 普通\n英雄鎧甲\n--------\n物品等級: 62\n");
+    var tcNormalSess = CraftSession.FromItem(tcNormalItem, new[] { (tLife, 10.0) });
+    Check("v113 L2 TC normal session starts transmutation",
+        tcNormalSess.Rarity == "Normal" && tcNormalSess.CurrentPlan(pL1).Steps[0].MaterialId == "transmutation");
+    var fullZeroPlan = Planner.Build(
+        new CraftState { Rarity = "Rare", OpenPrefix = 0, OpenSuffix = 0, TotalMods = 0 },
+        new List<(CraftTarget, double)> { (tLife, 10) }, pL1);
+    var annulStepL2 = fullZeroPlan.Steps.FirstOrDefault(st => st.MaterialId == "annulment");
+    Check("v113 L2 full rare TotalMods=0 annul prob > 0", annulStepL2 is not null && annulStepL2.ProbPct is > 10 and < 25);
+
+    // L3: 褻瀆可選步驟成本依部位對應（武器用顎骨、飾物用鎖骨、珠寶用頭骨）
+    var pBoneSlot = new CurrencyPrices { BoneRib = 1, BoneJawbone = 4, BoneCollarbone = 6, BoneCranium = 9 };
+    var swPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "two_hand_swords" }, new(), pBoneSlot);
+    var ringPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "rings" }, new(), pBoneSlot);
+    var jwlPlan = Planner.Build(new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "jewel_ruby" }, new(), pBoneSlot);
+    Check("v113 L3 weapon desecrated step uses jawbone", swPlan.Steps.First(st => st.MaterialId == "desecrated").ExpectedCostChaos == 4);
+    Check("v113 L3 ring desecrated step uses collarbone", ringPlan.Steps.First(st => st.MaterialId == "desecrated").ExpectedCostChaos == 6);
+    Check("v113 L3 jewel desecrated step uses cranium", jwlPlan.Steps.First(st => st.MaterialId == "desecrated").ExpectedCostChaos == 9);
+
+    // L4: 褻瀆前綴/後綴納入 SessionMod & FamiliesOnItem，唔再令 MaxPrefix 錯計同 Fracturing 雙扣
+    string desecItemText = """
+Item Class: Rings
+Rarity: Rare
+Test Band
+Ruby Ring
+--------
+Item Level: 75
+--------
+{ Prefix Modifier "Vigorous" (Tier: 2) }
++70 to maximum Life
+{ Prefix Modifier "Flaming" (Tier: 3) }
+Adds 10 to 20 Fire Damage to Attacks
+{ Desecrated Prefix Modifier (Tier: 1) }
++45 to maximum Mana
+{ Suffix Modifier "of the Drake" (Tier: 2) }
++35% to Fire Resistance
+{ Suffix Modifier "of the Walrus" (Tier: 3) }
++30% to Cold Resistance
+""";
+    var desecItem = ItemParser.Parse(desecItemText);
+    var desecSess = CraftSession.FromItem(desecItem);
+    Check("v113 L4 desecrated prefix counted in MaxPrefix=3", desecSess.PrefixCount == 3 && desecSess.OpenPrefix == 0 && desecSess.MaxPrefix == 3);
+    Check("v113 L4 desecrated prefix TotalMods=5", desecSess.TotalMods == 5 && desecSess.DesecratedCount == 1);
+    Check("v113 L4 desecrated display tag", desecSess.PresentMods.Any(m => m.IsDesecrated && m.Display.StartsWith("[褻瀆前綴")));
+    Check("v113 L4 desecrated family excluded by FamiliesOnItem", AffixDb.FamiliesOnItem("rings", desecItem).Contains("IncreasedMana"));
+    // 5 mods total - 1 desecrated = 4 fracturable -> Fracturing route MUST appear (previously 4-1=3 double-subtracted!)
+    var desecRoutes = RoutePlanner.Compare(desecSess.ToCraftState(), tFire, 8, new CurrencyPrices { Fracturing = 50 }, RouteMode.MaxChance);
+    Check("v113 L4 fracturing not double-subtracted (5 mods incl 1 desecrated -> 4 fracturable)",
+        desecRoutes.Routes.Any(r => r.Id == "fracturing"));
+
+    // L5: 有權重類別內個別 weight==1 缺權重 family 改回退等機率估計，唔再報假 0%
+    var castSpeedCalc = AffixDb.PoolProbability("rings", 80, "IncreasedCastSpeed", Array.Empty<string>(), 1, 1, true);
+    Check("v113 L5 ring cast speed fallback > 0% (not fake 0%)",
+        castSpeedCalc is not null && castSpeedCalc.ProbPct > 1.0 && !castSpeedCalc.WeightsAvailable);
+    var gloveCritCalc = AffixDb.PoolProbability("gloves_str", 80, "CriticalStrikeChanceIncrease", Array.Empty<string>(), 1, 1, true);
+    Check("v113 L5 glove crit chance fallback > 0% (not fake 0%)",
+        gloveCritCalc is not null && gloveCritCalc.ProbPct > 1.0 && !gloveCritCalc.WeightsAvailable);
+
+    // L6: 複合護甲+生命唔誤認做純最大生命；精魂/全元素抗/偷取生命/施法速度 alias 可認出
+    Check("v113 L6 hybrid armour+life not plain IncreasedLife",
+        !AffixDb.AliasMatches("增加 40% 護甲值 / +45 最大生命", "IncreasedLife"));
+    Check("v113 L6 TC 精魂 matches BaseSpirit", AffixDb.MatchKnownFamily("Prefix", "+55 精魂") == "BaseSpirit");
+    Check("v113 L6 TC 全元素抗性 matches AllResistances", AffixDb.MatchKnownFamily("Suffix", "+15% 全元素抗性") == "AllResistances");
+    Check("v113 L6 minion all res not player AllResistances", !AffixDb.AliasMatches("召喚物 +8% 全部元素抗性", "AllResistances"));
+
+    // L7: Parser 複合詞合併 1 條、TC 力量詞唔覆蓋需求、TC 武器屬性略過、提醒文字略過、內嵌 (implicit)/(fractured) 辨識
+    string hybridAndTcText = """
+物品類別: 頭盔
+稀有度: 稀有
+風暴之冠
+敏捷頭盔
+--------
+品質: +20%
+閃避值: 250
+--------
+需求:
+等級: 60
+敏捷: 67
+--------
+物品等級: 75
+--------
+{ 前綴 Modifier (階級: 2) }
+增加 40% 閃避值
++45 最大生命
+{ 後綴 Modifier (階級: 3) }
++25 力量
+(破裂詞綴無法被改變)
+""";
+    var hybridItem = ItemParser.Parse(hybridAndTcText);
+    Check("v113 L7 hybrid mod merged into 1 mod", hybridItem.Mods.Count == 2 && hybridItem.PrefixCount == 1 && hybridItem.SuffixCount == 1);
+    Check("v113 L7 TC +25 力量 mod does not pollute ReqStr", hybridItem.ReqStr == 0 && hybridItem.ReqDex == 67);
+    Check("v113 L7 helmet resolves to helmets_dex (not str_dex)", AffixDb.ClassKeyFor(hybridItem) == "helmets_dex");
+    string tcWeaponText = """
+物品類別: 雙手劍
+稀有度: 稀有
+破曉巨劍
+巨劍
+--------
+物理傷害: 120-210
+暴擊率: 5.00%
+每秒攻擊次數: 1.35
+--------
+物品等級: 78
+--------
++20% 火焰抗性 (implicit)
++30 力量 (fractured)
+""";
+    var tcWep = ItemParser.Parse(tcWeaponText);
+    Check("v113 L7 TC weapon properties skipped", tcWep.Mods.Count == 2);
+    Check("v113 L7 inline (implicit) classified as Implicit", tcWep.Mods[0].Kind == "Implicit");
+    Check("v113 L7 inline (fractured) sets HasFractured", tcWep.HasFractured);
+
+    // L8: CraftSession Undo & Reset 完整還原 ClassKey/ItemLevel/Desecrated/Fractured/Essence
+    var snapSess = CraftSession.FromItem(desecItem);
+    var otherItem = ItemParser.Parse(tcWeaponText);
+    // give otherItem a side header so ApplyParsedItem accepts it
+    var otherItem2 = ItemParser.Parse("Item Class: Two Hand Swords\nRarity: Rare\nTest\nGreat Sword\n--------\nItem Level: 82\n--------\n{ Prefix Modifier \"Cruel\" (Tier: 1) }\n150% increased Physical Damage\n");
+    Check("v113 L8 apply new item changes ClassKey/ilvl",
+        snapSess.ApplyParsedItem(otherItem2) is null && snapSess.ClassKey == "two_hand_swords" && snapSess.ItemLevel == 82 && snapSess.DesecratedCount == 0);
+    Check("v113 L8 Undo restores ClassKey/ilvl/DesecratedCount",
+        snapSess.Undo() && snapSess.ClassKey == "rings" && snapSess.ItemLevel == 75 && snapSess.DesecratedCount == 1);
+    snapSess.ApplyParsedItem(otherItem2);
+    snapSess.Reset();
+    Check("v113 L8 Reset restores initial ClassKey/ilvl/DesecratedCount",
+        snapSess.ClassKey == "rings" && snapSess.ItemLevel == 75 && snapSess.DesecratedCount == 1);
+
+    // L9: Magic 珠寶升 Rare 上限 2P/2S（唔係 3P/3S）
+    var jwlSess = new CraftSession("Magic", 0, 0,
+        new[] { new SessionMod("Prefix", "p1"), new SessionMod("Suffix", "s1") },
+        classKey: "jewel_ruby", itemLevel: 75);
+    Check("v113 L9 jewel magic->rare caps at 2P/2S",
+        jwlSess.ApplyResult("Prefix", "p2") is null && jwlSess.Rarity == "Rare" && jwlSess.MaxPrefix == 2 && jwlSess.MaxSuffix == 2 && jwlSess.OpenPrefix == 0 && jwlSess.OpenSuffix == 1);
+
+    // L11: 珠寶唔會出現 Forgemark 路線
+    var jwlState = new CraftState { Rarity = "Rare", OpenPrefix = 1, OpenSuffix = 1, ClassKey = "jewel_ruby", ItemLevel = 75, PresentFamilies = new() { "JewelIncreasedLife" } };
+    var jwlAnyFam = AffixDb.Classes["jewel_ruby"].Families.First(f => f.Side == "Prefix");
+    var jwlRoutes = RoutePlanner.Compare(jwlState, new CraftTarget(jwlAnyFam.Tiers[0].TextEn, "Prefix", "", "", jwlAnyFam.Family), 5, new CurrencyPrices { Exalted = 1, ForgemarkScarletHide = 1, ForgemarkIncurableHide = 10 }, RouteMode.MaxChance);
+    Check("v113 L11 jewel has no Forgemark routes", !jwlRoutes.Routes.Any(r => r.Id.StartsWith("forgemark")));
+
+    // L13: Rank 排除 IsRestart（三合一）唔當最抵基準，平底材唔會令保留現裝路線全標太貴
+    var rKeep = new RouteOption("exalt-omen", "崇高+Omen", new[] { "exalted" }, 10, 5, "中", "保留現裝");
+    var rRestart = new RouteOption("reforge-bench", "三合一", new[] { "regal" }, 25, 0.2, "毀裝", "重做", IsRestart: true);
+    var rankCmp = RoutePlanner.Rank(new List<RouteOption> { rKeep, rRestart }, RouteMode.CostFirst);
+    Check("v113 L13 cheap IsRestart does not mark keep-item TooExpensive", !rKeep.TooExpensive && ReferenceEquals(rankCmp.Recommended, rKeep));
+
+    // L14: MaterialPrices.ToChaosMap 重覆 ninjaId 唔拋 ArgumentException
+    var dupMap = MaterialPrices.ToChaosMap(new[] { ("exalted", 0.01), ("exalted", 0.02), ("chaos", 0.05) }, 20);
+    Check("v113 L14 duplicate ninjaId does not throw", dupMap.TryGetValue("exalted", out var exC) && Math.Abs(exC - 0.4) < 0.001);
+}
+
 Console.WriteLine($"\n{pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;
